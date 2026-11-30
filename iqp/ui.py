@@ -321,6 +321,16 @@ def _daily_row_payload(row) -> dict:
     }
 
 
+def _format_daily_score(points: int | None) -> str:
+    if points is None:
+        return "⚪ —"
+    if points > 0:
+        return f"🟢 +{points}"
+    if points < 0:
+        return f"🔴 {points}"
+    return "🟠 0"
+
+
 @st.fragment
 def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
     daily_session = get_session()
@@ -376,7 +386,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 "Saída": record["punch_exit"] if record else False,
                 "Almoço (min)": record["lunch_minutes"] if record else None,
                 "Situação": record["status"] if record else "inconsistente",
-                "Pts.": "—" if points is None else (f"+{points}" if points > 0 else str(points)),
+                "Pts.": _format_daily_score(points),
                 "Justificativa": record["justification"] if record else "",
                 "Aprovada": record["justification_approved"] if record else False,
                 "Observações": record["notes"] if record else "",
@@ -406,7 +416,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                     "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
                     "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
                     "Observações": st.column_config.TextColumn("Observações", width="medium"),
-                    "Pts.": st.column_config.TextColumn("Pts.", width="small", help="Pontuação deste colaborador no dia"),
+                    "Pts.": st.column_config.TextColumn("Pts.", width="small", help="🟢 positivo · 🟠 zero · 🔴 negativo"),
                 }, key=editor_key,
             )
 

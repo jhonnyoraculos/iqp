@@ -1,6 +1,7 @@
 from iqp.scoring import calculate_score, classification, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
+from iqp.ui import _format_daily_score
 
 
 def test_base_scores():
@@ -57,3 +58,10 @@ def test_remember_token_is_hashed_before_storage():
     assert token not in digest
     assert len(digest) == 64
     assert digest == hash_remember_token(token)
+
+
+def test_daily_score_has_visible_color_indicator():
+    assert _format_daily_score(3) == "🟢 +3"
+    assert _format_daily_score(0) == "🟠 0"
+    assert _format_daily_score(-3) == "🔴 -3"
+    assert _format_daily_score(None) == "⚪ —"
