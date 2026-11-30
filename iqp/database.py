@@ -56,7 +56,8 @@ def get_session() -> Session:
     return session_factory()()
 
 
-def initialize_database() -> None:
+@st.cache_resource(show_spinner=False)
+def initialize_database() -> bool:
     """Cria tabelas ausentes e aplica migrações aditivas seguras."""
     engine = get_engine()
     Base.metadata.create_all(engine)
@@ -80,4 +81,5 @@ def initialize_database() -> None:
             for column, definition in columns.items():
                 if column not in existing:
                     conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {definition}'))
+    return True
 

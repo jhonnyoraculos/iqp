@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import streamlit as st
 
 from iqp.auth import authenticate, create_user, user_count
@@ -28,6 +30,37 @@ st.set_page_config(
 inject_css()
 
 
+@st.cache_resource(show_spinner=False)
+def prepare_database() -> bool:
+    """Executa DDL e carga de regras padrão uma única vez por processo."""
+    initialize_database()
+    bootstrap_session = get_session()
+    try:
+        ensure_defaults(bootstrap_session)
+    finally:
+        bootstrap_session.close()
+    return True
+
+
+@st.cache_data(ttl=60, max_entries=64, show_spinner=False)
+def load_user_snapshot(user_id: int | None) -> dict | None:
+    if not user_id:
+        return None
+    auth_session = get_session()
+    try:
+        user = auth_session.get(User, user_id)
+        if not user:
+            return None
+        return {
+            "id": user.id,
+            "username": user.username,
+            "profile": user.profile,
+            "active": user.active,
+        }
+    finally:
+        auth_session.close()
+
+
 def connection_screen():
     st.title("IQP")
     st.subheader("Conecte o banco Neon PostgreSQL")
@@ -41,9 +74,8 @@ if not database_url():
     connection_screen()
 
 try:
-    initialize_database()
+    prepare_database()
     session = get_session()
-    ensure_defaults(session)
 except Exception as exc:
     st.error("Não foi possível conectar ao Neon PostgreSQL.")
     st.caption("Confira a DATABASE_URL, o acesso de rede e o parâmetro sslmode=require.")
@@ -52,7 +84,10 @@ except Exception as exc:
     st.stop()
 
 
-if user_count(session) == 0:
+if "users_exist" not in st.session_state:
+    st.session_state.users_exist = user_count(session) > 0
+
+if not st.session_state.users_exist:
     st.title("Primeiro acesso")
     st.write("Crie o administrador inicial. A senha será armazenada somente como hash bcrypt.")
     with st.form("bootstrap_admin"):
@@ -66,6 +101,7 @@ if user_count(session) == 0:
         else:
             try:
                 user = create_user(session, username, password, "administrador")
+                st.session_state.users_exist = True
                 st.session_state.user_id = user.id
                 st.rerun()
             except ValueError as exc:
@@ -73,7 +109,8 @@ if user_count(session) == 0:
     st.stop()
 
 
-user = session.get(User, st.session_state.get("user_id")) if st.session_state.get("user_id") else None
+user_data = load_user_snapshot(st.session_state.get("user_id"))
+user = SimpleNamespace(**user_data) if user_data else None
 if not user or not user.active:
     st.title("IQP")
     st.caption("Indicador de Qualidade de Ponto")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 from datetime import date, datetime, timedelta
 
@@ -10,6 +11,7 @@ import streamlit as st
 from sqlalchemy import func, select
 
 from iqp.auth import create_user, hash_password
+from iqp.database import get_session
 from iqp.models import AuditLog, ClassificationRule, CompanySettings, DailyRecord, Employee, ScoreRule, User
 from iqp.reports import automatic_analysis, build_excel, build_pdf, build_png_zip
 from iqp.scoring import calculate_score, classification
@@ -40,6 +42,95 @@ STATUS_LABELS = {
     "regular": "Regular", "inconsistente": "Inconsistente", "justificado": "Justificado",
     "falta": "Falta", "folga": "Folga", "ferias": "Férias", "afastamento": "Afastamento",
 }
+
+
+@st.cache_data(ttl=180, max_entries=64, show_spinner=False)
+def cached_records_frame(
+    start: date,
+    end: date,
+    employee_ids: tuple[int, ...] = (),
+    roles: tuple[str, ...] = (),
+    departments: tuple[str, ...] = (),
+    statuses: tuple[str, ...] = (),
+) -> pd.DataFrame:
+    """Cache curto para leituras; gravações invalidam explicitamente este cache."""
+    cached_session = get_session()
+    try:
+        records = query_records(
+            cached_session,
+            start,
+            end,
+            list(employee_ids),
+            list(roles),
+            list(departments),
+            list(statuses),
+        )
+        return records_frame(records)
+    finally:
+        cached_session.close()
+
+
+@st.cache_data(ttl=180, max_entries=31, show_spinner=False)
+def cached_daily_context(on_date: date) -> dict:
+    """Carrega a grade diária inteira em uma ida ao pool e a reutiliza nos cliques."""
+    cached_session = get_session()
+    try:
+        employees = employees_for_date(cached_session, on_date)
+        existing = record_map_for_date(cached_session, on_date)
+        rule = current_score_rule(cached_session, on_date)
+        return {
+            "employees": [
+                {
+                    "id": employee.id,
+                    "name": employee.name,
+                    "registration": employee.registration,
+                    "expected_lunch_minutes": employee.expected_lunch_minutes,
+                }
+                for employee in employees
+            ],
+            "records": {
+                employee_id: {
+                    "punch_entry": record.punch_entry,
+                    "punch_lunch_out": record.punch_lunch_out,
+                    "punch_lunch_in": record.punch_lunch_in,
+                    "punch_exit": record.punch_exit,
+                    "lunch_minutes": record.lunch_minutes,
+                    "status": record.status,
+                    "justification": record.justification,
+                    "justification_approved": record.justification_approved,
+                    "notes": record.notes,
+                }
+                for employee_id, record in existing.items()
+            },
+            "base_scores": rule.base_scores,
+            "lunch_penalties": rule.lunch_penalties,
+        }
+    finally:
+        cached_session.close()
+
+
+@st.cache_data(ttl=900, max_entries=12, show_spinner=False)
+def cached_pdf(frame, ranges, company_name, start, end, logo):
+    return build_pdf(frame, ranges, company_name, start, end, logo)
+
+
+@st.cache_data(ttl=900, max_entries=12, show_spinner=False)
+def cached_excel(frame, ranges):
+    return build_excel(frame, ranges)
+
+
+@st.cache_data(ttl=900, max_entries=12, show_spinner=False)
+def cached_png(frame, ranges, company_name, period):
+    return build_png_zip(frame, ranges, company_name, period)
+
+
+def invalidate_data_cache():
+    """Chamado somente depois de uma alteração persistida."""
+    cached_records_frame.clear()
+    cached_daily_context.clear()
+    cached_pdf.clear()
+    cached_excel.clear()
+    cached_png.clear()
 
 
 def inject_css():
@@ -118,13 +209,21 @@ def dashboard_page(session):
     st.title("Dashboard")
     st.caption("Visão gerencial baseada exclusivamente nos lançamentos confirmados.")
     start, end, employee_ids, departments, roles = period_filters(session, "dash")
-    records = query_records(session, start, end, employee_ids, roles=roles, departments=departments)
-    frame = records_frame(records)
-    m = metrics(frame)
     period_days = (end - start).days + 1
     previous_end = start - timedelta(days=1)
     previous_start = previous_end - timedelta(days=period_days - 1)
-    previous = metrics(records_frame(query_records(session, previous_start, previous_end, employee_ids, roles=roles, departments=departments)))
+    combined = cached_records_frame(
+        previous_start, end, tuple(employee_ids), tuple(roles), tuple(departments)
+    )
+    if combined.empty:
+        frame = combined.copy()
+        previous_frame = combined.copy()
+    else:
+        record_dates = pd.to_datetime(combined["data"]).dt.date
+        frame = combined.loc[(record_dates >= start) & (record_dates <= end)].copy()
+        previous_frame = combined.loc[(record_dates >= previous_start) & (record_dates <= previous_end)].copy()
+    m = metrics(frame)
+    previous = metrics(previous_frame)
     ranges = current_classification_ranges(session, end)
     with st.container(border=True):
         st.subheader("Indicadores do período")
@@ -200,8 +299,9 @@ def daily_page(session, user: User):
     st.title("Lançamento diário")
     st.caption("Marque somente as batidas conferidas. Dias não salvos permanecem pendentes.")
     selected_date = st.date_input("Data do controle", date.today(), format="DD/MM/YYYY")
-    employees = employees_for_date(session, selected_date)
-    existing = record_map_for_date(session, selected_date)
+    context = cached_daily_context(selected_date)
+    employees = context["employees"]
+    existing = context["records"]
     if not employees:
         st.info("Nenhum colaborador ativo está previsto para trabalhar nesta data.")
         return
@@ -213,16 +313,16 @@ def daily_page(session, user: User):
         st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
     rows = []
     for e in employees:
-        r = existing.get(e.id)
+        r = existing.get(e["id"])
         mark = bool(st.session_state.get(state_key)) and not r
         rows.append({
-            "employee_id": e.id, "Colaborador": e.name, "Matrícula": e.registration,
-            "Entrada": r.punch_entry if r else mark, "Almoço": r.punch_lunch_out if r else mark,
-            "Retorno": r.punch_lunch_in if r else mark, "Saída": r.punch_exit if r else mark,
-            "Almoço (min)": r.lunch_minutes if r else (e.expected_lunch_minutes if mark else None),
-            "Situação": r.status if r else ("regular" if mark else "inconsistente"),
-            "Justificativa": r.justification if r else "", "Aprovada": r.justification_approved if r else False,
-            "Observações": r.notes if r else "", "Confirmar": bool(r) or mark,
+            "employee_id": e["id"], "Colaborador": e["name"], "Matrícula": e["registration"],
+            "Entrada": r["punch_entry"] if r else mark, "Almoço": r["punch_lunch_out"] if r else mark,
+            "Retorno": r["punch_lunch_in"] if r else mark, "Saída": r["punch_exit"] if r else mark,
+            "Almoço (min)": r["lunch_minutes"] if r else (e["expected_lunch_minutes"] if mark else None),
+            "Situação": r["status"] if r else ("regular" if mark else "inconsistente"),
+            "Justificativa": r["justification"] if r else "", "Aprovada": r["justification_approved"] if r else False,
+            "Observações": r["notes"] if r else "", "Confirmar": bool(r) or mark,
         })
     source = pd.DataFrame(rows)
     with st.container(border=True):
@@ -247,13 +347,14 @@ def daily_page(session, user: User):
             key=f"daily_editor_{selected_date}_{st.session_state.get(nonce_key, 0)}",
         )
         preview = []
+        employee_index = {employee["id"]: employee for employee in employees}
         for _, row in edited.iterrows():
-            employee = next(e for e in employees if e.id == int(row["employee_id"]))
-            rule = current_score_rule(session, selected_date)
+            employee = employee_index[int(row["employee_id"])]
             result = calculate_score(
                 [row["Entrada"], row["Almoço"], row["Retorno"], row["Saída"]],
                 None if pd.isna(row["Almoço (min)"]) else int(row["Almoço (min)"]),
-                employee.expected_lunch_minutes, row["Situação"], bool(row["Aprovada"]), rule.base_scores, rule.lunch_penalties,
+                employee["expected_lunch_minutes"], row["Situação"], bool(row["Aprovada"]),
+                context["base_scores"], context["lunch_penalties"],
             )
             preview.append(result.final_score if row["Confirmar"] else None)
         edited["Pontos calculados"] = preview
@@ -279,6 +380,7 @@ def daily_page(session, user: User):
                 st.warning("Marque ao menos uma linha na coluna Salvar.")
             else:
                 count = save_daily_records(session, selected_date, payload, user.id)
+                invalidate_data_cache()
                 st.session_state.pop(state_key, None)
                 st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
                 st.success(f"{count} lançamentos salvos com sucesso.")
@@ -322,6 +424,7 @@ def employees_page(session, user: User):
                     "name": name.strip(), "registration": registration.strip(), "role": role.strip(), "department": department.strip(),
                     "category": category, "active": active, "workdays": workdays, "expected_lunch_minutes": lunch, "work_schedule": schedule,
                 }, user.id, selected.id if selected else None)
+                invalidate_data_cache()
                 st.success("Colaborador salvo."); st.rerun()
         if selected and admin_required(user):
             count = session.scalar(select(func.count(DailyRecord.id)).where(DailyRecord.employee_id == selected.id)) or 0
@@ -329,12 +432,13 @@ def employees_page(session, user: User):
                 st.caption("Exclusão bloqueada porque há lançamentos. Use a situação inativa para preservar o histórico.")
             elif st.button("Excluir colaborador sem histórico", type="secondary"):
                 audit(session, user.id, "excluir", "colaborador", selected.id)
-                session.delete(selected); session.commit(); st.success("Colaborador excluído."); st.rerun()
+                session.delete(selected); session.commit(); invalidate_data_cache(); st.success("Colaborador excluído."); st.rerun()
     with tabs[2]:
         st.caption("Colunas obrigatórias: nome, matricula. Opcionais: cargo, setor, categoria, intervalo_minutos, jornada.")
         file = st.file_uploader("Planilha XLSX", type=["xlsx"], disabled=user.profile != "administrador")
         if file and st.button("Importar colaboradores", type="primary"):
             count, errors = import_employees(session, pd.read_excel(file), user.id)
+            invalidate_data_cache()
             st.success(f"{count} colaboradores importados/atualizados.")
             if errors: st.warning("\n".join(errors))
 
@@ -348,7 +452,7 @@ def individual_page(session):
     today = date.today(); c1, c2 = st.columns(2)
     start = c1.date_input("De", today - timedelta(days=180), key="ind_start")
     end = c2.date_input("Até", today, key="ind_end")
-    frame = records_frame(query_records(session, start, end, [employee.id]))
+    frame = cached_records_frame(start, end, (employee.id,))
     if frame.empty:
         st.info("Sem lançamentos no período."); return
     m = metrics(frame); ranges = current_classification_ranges(session, end)
@@ -375,7 +479,7 @@ def individual_page(session):
     calendar["data"] = pd.to_datetime(calendar["data"]).dt.strftime("%d/%m/%Y")
     st.dataframe(calendar, hide_index=True, use_container_width=True)
     if employee.department:
-        department_frame = records_frame(query_records(session, start, end, departments=[employee.department]))
+        department_frame = cached_records_frame(start, end, departments=(employee.department,))
         dm = metrics(department_frame)
         st.caption(f"Média do setor {employee.department}: {_pct(dm['punch_regularity'])} de regularidade.")
 
@@ -412,9 +516,9 @@ def history_page(session, user: User):
                 "employee_id": r.employee_id, "punch_entry": entry, "punch_lunch_out": lunch_out, "punch_lunch_in": lunch_in,
                 "punch_exit": exit_, "lunch_minutes": lunch, "status": situation, "justification": justification,
                 "justification_approved": approved, "notes": notes,
-            }], user.id); st.success("Lançamento atualizado."); st.rerun()
+            }], user.id); invalidate_data_cache(); st.success("Lançamento atualizado."); st.rerun()
         if st.button("Excluir lançamento", type="secondary"):
-            delete_record(session, r.id, user.id); st.success("Lançamento excluído e registrado na auditoria."); st.rerun()
+            delete_record(session, r.id, user.id); invalidate_data_cache(); st.success("Lançamento excluído e registrado na auditoria."); st.rerun()
 
 
 def reports_page(session):
@@ -431,7 +535,7 @@ def reports_page(session):
         roles = st.multiselect("Cargos", sorted({e.role for e in employees if e.role}))
     elif report_type == "Por setor" and not departments:
         departments = st.multiselect("Setores do relatório", sorted({e.department for e in employees if e.department}), key="report_extra_dept")
-    frame = records_frame(query_records(session, start, end, employee_ids, roles, departments))
+    frame = cached_records_frame(start, end, tuple(employee_ids), tuple(roles), tuple(departments))
     ranges = current_classification_ranges(session, end)
     settings = session.get(CompanySettings, 1)
     st.subheader("Pré-visualização")
@@ -443,15 +547,21 @@ def reports_page(session):
     st.write(automatic_analysis(frame, ranges))
     rank = ranking(frame, ranges)
     st.dataframe(rank, hide_index=True, use_container_width=True)
-    with st.spinner("Preparando arquivos..."):
-        pdf = build_pdf(frame, ranges, settings.company_name, start, end, settings.logo)
-        excel = build_excel(frame, ranges)
-        png = build_png_zip(frame, ranges, settings.company_name, f"{start:%d/%m/%Y} a {end:%d/%m/%Y}")
-    c1, c2, c3 = st.columns(3)
-    c1.download_button("Baixar PDF", pdf, f"IQP_{start}_{end}.pdf", "application/pdf", use_container_width=True)
-    c2.download_button("Baixar Excel", excel, f"IQP_{start}_{end}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
-    png_is_zip = png[:2] == b"PK"
-    c3.download_button("Baixar PNG" + ("s (ZIP)" if png_is_zip else ""), png, f"IQP_{start}_{end}.{'zip' if png_is_zip else 'png'}", "application/zip" if png_is_zip else "image/png", use_container_width=True)
+    frame_digest = pd.util.hash_pandas_object(frame, index=True).values.tobytes()
+    signature_source = f"{report_type}|{start}|{end}|{settings.company_name}".encode() + frame_digest
+    signature = hashlib.sha256(signature_source).hexdigest()
+    if st.button("Preparar arquivos para download", type="primary", use_container_width=True):
+        st.session_state.report_ready_signature = signature
+    if st.session_state.get("report_ready_signature") == signature:
+        with st.spinner("Gerando arquivos somente na primeira vez..."):
+            pdf = cached_pdf(frame, ranges, settings.company_name, start, end, settings.logo)
+            excel = cached_excel(frame, ranges)
+            png = cached_png(frame, ranges, settings.company_name, f"{start:%d/%m/%Y} a {end:%d/%m/%Y}")
+        c1, c2, c3 = st.columns(3)
+        c1.download_button("Baixar PDF", pdf, f"IQP_{start}_{end}.pdf", "application/pdf", use_container_width=True)
+        c2.download_button("Baixar Excel", excel, f"IQP_{start}_{end}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+        png_is_zip = png[:2] == b"PK"
+        c3.download_button("Baixar PNG" + ("s (ZIP)" if png_is_zip else ""), png, f"IQP_{start}_{end}.{'zip' if png_is_zip else 'png'}", "application/zip" if png_is_zip else "image/png", use_container_width=True)
 
 
 def settings_page(session, user: User):
@@ -470,7 +580,7 @@ def settings_page(session, user: User):
         if submitted:
             settings.company_name = name.strip(); settings.default_schedule = schedule; settings.default_lunch_minutes = lunch
             if logo: settings.logo = logo.getvalue(); settings.logo_mime = logo.type
-            audit(session, user.id, "editar", "configuracao_empresa", 1); session.commit(); st.success("Configurações salvas.")
+            audit(session, user.id, "editar", "configuracao_empresa", 1); session.commit(); invalidate_data_cache(); st.success("Configurações salvas.")
     with tabs[1]:
         rule = current_score_rule(session, date.today())
         st.caption(f"Regra vigente desde {rule.effective_from:%d/%m/%Y}. Nova vigência preserva o histórico já calculado.")
@@ -491,6 +601,7 @@ def settings_page(session, user: User):
             if existing: existing.base_scores = bases; existing.lunch_penalties = penalties
             else: session.add(ScoreRule(effective_from=effective, base_scores=bases, lunch_penalties=penalties))
             audit(session, user.id, "criar", "regra_pontuacao", str(effective)); session.commit(); st.success("Regra salva.")
+            invalidate_data_cache()
     with tabs[2]:
         ranges = current_classification_ranges(session)
         with st.form("class_rules"):
@@ -509,6 +620,7 @@ def settings_page(session, user: User):
                 if existing: existing.ranges = data
                 else: session.add(ClassificationRule(effective_from=effective, ranges=data))
                 audit(session, user.id, "criar", "regra_classificacao", str(effective)); session.commit(); st.success("Faixas salvas.")
+                invalidate_data_cache()
     with tabs[3]:
         users = list(session.scalars(select(User).order_by(User.username)))
         st.dataframe(pd.DataFrame([{"Usuário": u.username, "Perfil": u.profile, "Ativo": u.active} for u in users]), hide_index=True, use_container_width=True)
@@ -521,9 +633,12 @@ def settings_page(session, user: User):
             try: create_user(session, username, password, profile); st.success("Usuário criado."); st.rerun()
             except ValueError as exc: st.error(str(exc))
     with tabs[4]:
-        all_records = records_frame(query_records(session, date(2000, 1, 1), date.today() + timedelta(days=3650)))
-        backup = build_excel(all_records, current_classification_ranges(session))
-        st.download_button("Exportar backup XLSX", backup, f"backup_iqp_{date.today()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        if st.button("Preparar backup XLSX"):
+            st.session_state.backup_ready = True
+        if st.session_state.get("backup_ready"):
+            all_records = cached_records_frame(date(2000, 1, 1), date.today() + timedelta(days=3650))
+            backup = cached_excel(all_records, current_classification_ranges(session))
+            st.download_button("Exportar backup XLSX", backup, f"backup_iqp_{date.today()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         logs = session.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(500)).all()
         log_frame = pd.DataFrame([{"Data": l.created_at, "Usuário ID": l.user_id, "Ação": l.action, "Entidade": l.entity, "ID": l.entity_id, "Detalhes": l.details} for l in logs])
         st.subheader("Auditoria — últimos 500 eventos"); st.dataframe(log_frame, hide_index=True, use_container_width=True)
