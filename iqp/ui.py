@@ -316,18 +316,20 @@ def daily_page(session, user: User):
         r = existing.get(e["id"])
         mark = bool(st.session_state.get(state_key)) and not r
         rows.append({
-            "employee_id": e["id"], "Colaborador": e["name"], "Matrícula": e["registration"],
+            "employee_id": e["id"], "Colaborador": e["name"], "Confirmar": bool(r) or mark,
+            "Matrícula": e["registration"],
             "Entrada": r["punch_entry"] if r else mark, "Almoço": r["punch_lunch_out"] if r else mark,
             "Retorno": r["punch_lunch_in"] if r else mark, "Saída": r["punch_exit"] if r else mark,
             "Almoço (min)": r["lunch_minutes"] if r else (e["expected_lunch_minutes"] if mark else None),
             "Situação": r["status"] if r else ("regular" if mark else "inconsistente"),
             "Justificativa": r["justification"] if r else "", "Aprovada": r["justification_approved"] if r else False,
-            "Observações": r["notes"] if r else "", "Confirmar": bool(r) or mark,
+            "Observações": r["notes"] if r else "",
         })
     source = pd.DataFrame(rows)
     with st.container(border=True):
         st.subheader("Controle diário de ponto")
         st.caption(f"{selected_date:%d/%m/%Y} · {len(employees)} colaboradores previstos")
+        st.info("Marque as batidas normalmente: a linha será incluída automaticamente. Use **Incluir** manualmente apenas para salvar falta ou nenhuma batida.")
         edited = st.data_editor(
             source,
             hide_index=True,
@@ -342,10 +344,18 @@ def daily_page(session, user: User):
                 "Almoço (min)": st.column_config.NumberColumn("Almoço (min)", min_value=0, max_value=1440, step=1),
                 "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS),
                 "Aprovada": st.column_config.CheckboxColumn("Justif. aprovada"),
-                "Confirmar": st.column_config.CheckboxColumn("Salvar"),
+                "Confirmar": st.column_config.CheckboxColumn("Incluir", help="Inclui manualmente a linha no salvamento"),
             },
             key=f"daily_editor_{selected_date}_{st.session_state.get(nonce_key, 0)}",
         )
+        # Qualquer preenchimento feito pelo usuário inclui automaticamente a linha.
+        started = edited[["Entrada", "Almoço", "Retorno", "Saída"]].fillna(False).astype(bool).any(axis=1)
+        started |= edited["Almoço (min)"].notna()
+        started |= edited["Situação"].fillna("inconsistente").ne("inconsistente")
+        started |= edited["Justificativa"].fillna("").astype(str).str.strip().ne("")
+        started |= edited["Observações"].fillna("").astype(str).str.strip().ne("")
+        started |= edited["Aprovada"].fillna(False).astype(bool)
+        edited["Confirmar"] = edited["Confirmar"].fillna(False).astype(bool) | started
         preview = []
         employee_index = {employee["id"]: employee for employee in employees}
         for _, row in edited.iterrows():
@@ -377,7 +387,7 @@ def daily_page(session, user: User):
                     "notes": row["Observações"],
                 })
             if not payload:
-                st.warning("Marque ao menos uma linha na coluna Salvar.")
+                st.warning("Marque uma batida ou selecione Incluir em pelo menos uma linha.")
             else:
                 count = save_daily_records(session, selected_date, payload, user.id)
                 invalidate_data_cache()
