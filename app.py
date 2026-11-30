@@ -7,7 +7,7 @@ import streamlit as st
 from iqp.auth import authenticate, create_user, user_count
 from iqp.database import database_url, get_session, initialize_database
 from iqp.models import User
-from iqp.services import ensure_defaults
+from iqp.services import ensure_defaults, seed_initial_employees
 from iqp.ui import (
     daily_page,
     dashboard_page,
@@ -37,6 +37,7 @@ def prepare_database() -> bool:
     bootstrap_session = get_session()
     try:
         ensure_defaults(bootstrap_session)
+        seed_initial_employees(bootstrap_session)
     finally:
         bootstrap_session.close()
     return True

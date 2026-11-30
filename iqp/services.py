@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from typing import Any, Iterable
+import unicodedata
 
 import pandas as pd
 from sqlalchemy import and_, delete, func, or_, select
@@ -15,6 +16,7 @@ from iqp.models import (
     Employee,
     ScoreRule,
 )
+from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.scoring import DEFAULT_BASE_SCORES, DEFAULT_LUNCH_PENALTIES, calculate_score, classification
 
 
@@ -59,6 +61,63 @@ def ensure_defaults(session) -> None:
         changed = True
     if changed:
         session.commit()
+
+
+def _normalized_name(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value or "")
+    return " ".join("".join(char for char in normalized if not unicodedata.combining(char)).upper().split())
+
+
+def seed_initial_employees(session) -> tuple[int, int]:
+    """Inclui a lista fornecida pelo usuário sem duplicar nomes ou matrículas."""
+    existing = list(session.scalars(select(Employee)))
+    by_name = {_normalized_name(employee.name): employee for employee in existing}
+    by_registration = {employee.registration.upper(): employee for employee in existing}
+    created = updated = 0
+    try:
+        for registration, name, role, category in INITIAL_EMPLOYEES:
+            employee = by_registration.get(registration) or by_name.get(_normalized_name(name))
+            if employee:
+                changed = False
+                if not employee.role or employee.role.lower() in {"motorista", "ajudante", "outros"}:
+                    employee.role = role
+                    changed = True
+                if employee.category in {"", "outros", None}:
+                    employee.category = category
+                    changed = True
+                if changed:
+                    updated += 1
+                continue
+            employee = Employee(
+                name=name,
+                registration=registration,
+                role=role,
+                department="",
+                category=category,
+                active=True,
+                workdays=[0, 1, 2, 3, 4],
+                expected_lunch_minutes=60,
+                work_schedule="08:00–18:00",
+            )
+            session.add(employee)
+            session.flush()
+            audit(
+                session,
+                None,
+                "importar",
+                "colaborador",
+                employee.id,
+                {"origem": "carga inicial solicitada", "matricula_provisoria": registration},
+            )
+            by_name[_normalized_name(name)] = employee
+            by_registration[registration] = employee
+            created += 1
+        if created or updated:
+            session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return created, updated
 
 
 def current_score_rule(session, on_date: date) -> ScoreRule:

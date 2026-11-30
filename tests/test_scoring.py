@@ -1,4 +1,5 @@
 from iqp.scoring import calculate_score, classification, lunch_penalty
+from iqp.initial_employees import INITIAL_EMPLOYEES
 
 
 def test_base_scores():
@@ -39,3 +40,11 @@ def test_classification_boundaries():
     assert classification(85) == "Bom"
     assert classification(70) == "Atenção"
     assert classification(69.99) == "Crítico"
+
+
+def test_initial_employee_list_is_complete_and_unique():
+    assert len(INITIAL_EMPLOYEES) == 49
+    assert len({row[0] for row in INITIAL_EMPLOYEES}) == 49
+    assert len({row[1] for row in INITIAL_EMPLOYEES}) == 49
+    assert sum(row[3] == "motorista" for row in INITIAL_EMPLOYEES) == 24
+    assert sum(row[3] == "ajudante" for row in INITIAL_EMPLOYEES) == 25
