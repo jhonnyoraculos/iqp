@@ -1,0 +1,41 @@
+from iqp.scoring import calculate_score, classification, lunch_penalty
+
+
+def test_base_scores():
+    assert calculate_score([1, 1, 1, 1], None).final_score == 3
+    assert calculate_score([1, 1, 1, 0], None).final_score == 2
+    assert calculate_score([1, 1, 0, 0], None).final_score == 1
+    assert calculate_score([1, 0, 0, 0], None).final_score == 0
+    assert calculate_score([0, 0, 0, 0], None).final_score == -3
+
+
+def test_lunch_penalties_for_sixty_minutes():
+    assert lunch_penalty(60, 60) == 0
+    assert lunch_penalty(50, 60) == -1
+    assert lunch_penalty(30, 60) == -2
+    assert lunch_penalty(15, 60) == -3
+    assert lunch_penalty(1, 60) == -4
+    assert lunch_penalty(0, 60) == -5
+
+
+def test_missing_lunch_punch_disables_lunch_penalty():
+    result = calculate_score([1, 0, 1, 1], 10)
+    assert result.lunch_penalty == 0
+
+
+def test_approved_justification_is_not_penalized():
+    result = calculate_score([0, 0, 0, 0], 0, justification_approved=True)
+    assert result.final_score == 3
+
+
+def test_leave_is_not_evaluated():
+    result = calculate_score([0, 0, 0, 0], 0, status="ferias")
+    assert result.evaluated is False
+
+
+def test_classification_boundaries():
+    assert classification(None) == "Sem dados"
+    assert classification(95) == "Excelente"
+    assert classification(85) == "Bom"
+    assert classification(70) == "Atenção"
+    assert classification(69.99) == "Crítico"
