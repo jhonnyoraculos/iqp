@@ -41,6 +41,7 @@ WEEKDAYS = {0: "Seg", 1: "Ter", 2: "Qua", 3: "Qui", 4: "Sex", 5: "Sáb", 6: "Dom
 STATUS_LABELS = {
     "regular": "Regular", "inconsistente": "Inconsistente", "justificado": "Justificado",
     "falta": "Falta", "folga": "Folga", "ferias": "Férias", "afastamento": "Afastamento",
+    "nao_conta": "Não contabilizado",
 }
 
 
@@ -100,6 +101,7 @@ def cached_daily_context(on_date: date) -> dict:
                     "justification_approved": record.justification_approved,
                     "notes": record.notes,
                     "score": record.score,
+                    "evaluated": record.evaluated,
                 }
                 for employee_id, record in existing.items()
             },
@@ -335,7 +337,10 @@ def _daily_row_payload(row) -> dict:
     lunch_minutes = None if lunch_value is None or pd.isna(lunch_value) else int(lunch_value)
     selected_status = str(row["Situação"] or "inconsistente")
     special_statuses = {"justificado", "falta", "folga", "ferias", "afastamento"}
-    status = selected_status if selected_status in special_statuses else ("regular" if all(punches) else "inconsistente")
+    if bool(row.get("Não conta", False)):
+        status = "nao_conta"
+    else:
+        status = selected_status if selected_status in special_statuses else ("regular" if all(punches) else "inconsistente")
     return {
         "employee_id": int(row["employee_id"]),
         "punch_entry": punches[0], "punch_lunch_out": punches[1],
@@ -346,7 +351,9 @@ def _daily_row_payload(row) -> dict:
     }
 
 
-def _format_daily_score(points: int | None) -> str:
+def _format_daily_score(points: int | None, evaluated: bool = True) -> str:
+    if not evaluated:
+        return "⚪ NC"
     if points is None:
         return "⚪ —"
     if points > 0:
@@ -370,6 +377,7 @@ def _daily_editor_columns():
             width="small", help="Somente números. Vazio não gera penalidade."
         ),
         "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+        "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
         "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
         "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
         "Observações": st.column_config.TextColumn("Observações", width="medium"),
@@ -423,6 +431,8 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
         for employee in employees:
             record = existing.get(employee["id"])
             points = record["score"] if record else None
+            not_counted = bool(record and record["status"] == "nao_conta")
+            displayed_status = "inconsistente" if not_counted else (record["status"] if record else "inconsistente")
             rows.append({
                 "employee_id": employee["id"], "Colaborador": employee["name"],
                 "Matrícula": employee["registration"],
@@ -431,8 +441,9 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 "Retorno": record["punch_lunch_in"] if record else False,
                 "Saída": record["punch_exit"] if record else False,
                 "Almoço (min)": record["lunch_minutes"] if record else None,
-                "Situação": record["status"] if record else "inconsistente",
-                "Pts.": _format_daily_score(points),
+                "Situação": displayed_status,
+                "Não conta": not_counted,
+                "Pts.": _format_daily_score(points, bool(record["evaluated"]) if record else True),
                 "Justificativa": record["justification"] if record else "",
                 "Aprovada": record["justification_approved"] if record else False,
                 "Observações": record["notes"] if record else "",
@@ -515,6 +526,8 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                 record = existing_by_date.get(current_day)
                 scheduled = current_day.weekday() in (employee.workdays or [])
                 points = None if record is None else int(record["pontos"])
+                not_counted = bool(record is not None and record["situacao"] == "nao_conta")
+                displayed_status = "inconsistente" if not_counted else (record["situacao"] if record is not None else ("inconsistente" if scheduled else "folga"))
                 rows.append({
                     "employee_id": employee.id,
                     "record_date": current_day,
@@ -525,8 +538,9 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                     "Retorno": bool(record["almoco_retorno"]) if record is not None else False,
                     "Saída": bool(record["saida"]) if record is not None else False,
                     "Almoço (min)": record["almoco_minutos"] if record is not None else None,
-                    "Situação": record["situacao"] if record is not None else ("inconsistente" if scheduled else "folga"),
-                    "Pts.": _format_daily_score(points),
+                    "Situação": displayed_status,
+                    "Não conta": not_counted,
+                    "Pts.": _format_daily_score(points, bool(record["avaliado"]) if record is not None else True),
                     "Justificativa": record["justificativa"] if record is not None else "",
                     "Aprovada": bool(record["aprovada"]) if record is not None else False,
                     "Observações": record["observacoes"] if record is not None else "",
@@ -558,6 +572,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                         width="small", help="Vazio não gera penalidade."
                     ),
                     "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+                    "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
                     "Pts.": st.column_config.TextColumn("Pts.", width="small", help="🟢 positivo · 🟠 zero · 🔴 negativo"),
                     "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
                     "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),

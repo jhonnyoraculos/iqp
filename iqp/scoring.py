@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 
-NON_EVALUATED = {"folga", "ferias", "afastamento"}
+NON_EVALUATED = {"folga", "ferias", "afastamento", "nao_conta"}
 
 
 @dataclass(frozen=True)

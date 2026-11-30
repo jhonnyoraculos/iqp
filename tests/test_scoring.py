@@ -51,6 +51,12 @@ def test_leave_is_not_evaluated():
     assert result.evaluated is False
 
 
+def test_not_counted_day_is_neutral():
+    result = calculate_score([0, 0, 0, 0], 0, status="nao_conta")
+    assert result.evaluated is False
+    assert result.final_score == 0
+
+
 def test_classification_boundaries():
     assert classification(None) == "Sem dados"
     assert classification(95) == "Excelente"
@@ -80,3 +86,4 @@ def test_daily_score_has_visible_color_indicator():
     assert _format_daily_score(0) == "🟠 0"
     assert _format_daily_score(-3) == "🔴 -3"
     assert _format_daily_score(None) == "⚪ —"
+    assert _format_daily_score(0, evaluated=False) == "⚪ NC"
