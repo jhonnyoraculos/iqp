@@ -316,8 +316,7 @@ def daily_page(session, user: User):
         r = existing.get(e["id"])
         mark = bool(st.session_state.get(state_key)) and not r
         rows.append({
-            "employee_id": e["id"], "Colaborador": e["name"], "Confirmar": bool(r) or mark,
-            "Matrícula": e["registration"],
+            "employee_id": e["id"], "Colaborador": e["name"], "Matrícula": e["registration"],
             "Entrada": r["punch_entry"] if r else mark, "Almoço": r["punch_lunch_out"] if r else mark,
             "Retorno": r["punch_lunch_in"] if r else mark, "Saída": r["punch_exit"] if r else mark,
             "Almoço (min)": r["lunch_minutes"] if r else (e["expected_lunch_minutes"] if mark else None),
@@ -329,7 +328,7 @@ def daily_page(session, user: User):
     with st.container(border=True):
         st.subheader("Controle diário de ponto")
         st.caption(f"{selected_date:%d/%m/%Y} · {len(employees)} colaboradores previstos")
-        st.info("Marque as batidas normalmente: a linha será incluída automaticamente. Use **Incluir** manualmente apenas para salvar falta ou nenhuma batida.")
+        st.info("**Marcado = bateu o ponto. Desmarcado = batida ausente.** Ao salvar, todos os colaboradores desta grade serão confirmados.")
         edited = st.data_editor(
             source,
             hide_index=True,
@@ -344,18 +343,9 @@ def daily_page(session, user: User):
                 "Almoço (min)": st.column_config.NumberColumn("Almoço (min)", min_value=0, max_value=1440, step=1),
                 "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS),
                 "Aprovada": st.column_config.CheckboxColumn("Justif. aprovada"),
-                "Confirmar": st.column_config.CheckboxColumn("Incluir", help="Inclui manualmente a linha no salvamento"),
             },
             key=f"daily_editor_{selected_date}_{st.session_state.get(nonce_key, 0)}",
         )
-        # Qualquer preenchimento feito pelo usuário inclui automaticamente a linha.
-        started = edited[["Entrada", "Almoço", "Retorno", "Saída"]].fillna(False).astype(bool).any(axis=1)
-        started |= edited["Almoço (min)"].notna()
-        started |= edited["Situação"].fillna("inconsistente").ne("inconsistente")
-        started |= edited["Justificativa"].fillna("").astype(str).str.strip().ne("")
-        started |= edited["Observações"].fillna("").astype(str).str.strip().ne("")
-        started |= edited["Aprovada"].fillna(False).astype(bool)
-        edited["Confirmar"] = edited["Confirmar"].fillna(False).astype(bool) | started
         preview = []
         employee_index = {employee["id"]: employee for employee in employees}
         for _, row in edited.iterrows():
@@ -366,35 +356,35 @@ def daily_page(session, user: User):
                 employee["expected_lunch_minutes"], row["Situação"], bool(row["Aprovada"]),
                 context["base_scores"], context["lunch_penalties"],
             )
-            preview.append(result.final_score if row["Confirmar"] else None)
+            preview.append(result.final_score)
         edited["Pontos calculados"] = preview
         st.caption("Prévia da pontuação — atualizada conforme as marcações acima")
-        points_preview = edited.loc[edited["Confirmar"] == True, ["Colaborador", "Pontos calculados"]]  # noqa: E712
+        points_preview = edited[["Colaborador", "Pontos calculados"]]
         if not points_preview.empty:
             st.dataframe(points_preview, hide_index=True, use_container_width=True, height=min(210, 38 + len(points_preview) * 35))
         a, b, c = st.columns(3)
-        confirmed = edited[edited["Confirmar"] == True]  # noqa: E712
-        a.metric("Confirmados", len(confirmed))
-        b.metric("Com inconsistências", int(((confirmed[["Entrada", "Almoço", "Retorno", "Saída"]].sum(axis=1) < 4)).sum()) if len(confirmed) else 0)
-        c.metric("Batidas ausentes", int((4 - confirmed[["Entrada", "Almoço", "Retorno", "Saída"]].sum(axis=1)).sum()) if len(confirmed) else 0)
-        if st.button("Salvar lançamentos confirmados", type="primary", use_container_width=True, disabled=user.profile != "administrador"):
+        punch_count = edited[["Entrada", "Almoço", "Retorno", "Saída"]].fillna(False).astype(bool).sum(axis=1)
+        a.metric("Colaboradores na grade", len(edited))
+        b.metric("Com inconsistências", int((punch_count < 4).sum()))
+        c.metric("Batidas ausentes", int((4 - punch_count).sum()))
+        if st.button("Salvar todos os lançamentos do dia", type="primary", use_container_width=True, disabled=user.profile != "administrador"):
             payload = []
-            for _, row in confirmed.iterrows():
+            for _, row in edited.iterrows():
+                punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
+                selected_status = str(row["Situação"] or "inconsistente")
+                status = selected_status if selected_status in {"justificado", "falta", "folga", "ferias", "afastamento"} else ("regular" if all(punches) else "inconsistente")
                 payload.append({
-                    "employee_id": row["employee_id"], "punch_entry": row["Entrada"], "punch_lunch_out": row["Almoço"],
-                    "punch_lunch_in": row["Retorno"], "punch_exit": row["Saída"], "lunch_minutes": row["Almoço (min)"],
-                    "status": row["Situação"], "justification": row["Justificativa"], "justification_approved": row["Aprovada"],
+                    "employee_id": row["employee_id"], "punch_entry": punches[0], "punch_lunch_out": punches[1],
+                    "punch_lunch_in": punches[2], "punch_exit": punches[3], "lunch_minutes": row["Almoço (min)"],
+                    "status": status, "justification": row["Justificativa"], "justification_approved": row["Aprovada"],
                     "notes": row["Observações"],
                 })
-            if not payload:
-                st.warning("Marque uma batida ou selecione Incluir em pelo menos uma linha.")
-            else:
-                count = save_daily_records(session, selected_date, payload, user.id)
-                invalidate_data_cache()
-                st.session_state.pop(state_key, None)
-                st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
-                st.success(f"{count} lançamentos salvos com sucesso.")
-                st.rerun()
+            count = save_daily_records(session, selected_date, payload, user.id)
+            invalidate_data_cache()
+            st.session_state.pop(state_key, None)
+            st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
+            st.success(f"{count} lançamentos salvos com sucesso.")
+            st.rerun()
 
 
 def employees_page(session, user: User):
