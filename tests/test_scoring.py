@@ -26,6 +26,21 @@ def test_missing_lunch_punch_disables_lunch_penalty():
     assert result.lunch_penalty == 0
 
 
+def test_blank_lunch_is_positive_even_with_both_lunch_punches():
+    result = calculate_score([1, 1, 1, 1], None)
+    assert result.lunch_penalty == 0
+    assert result.final_score == 3
+
+
+def test_short_lunch_penalty_only_with_both_lunch_punches():
+    complete_lunch = calculate_score([1, 1, 1, 1], 1)
+    missing_return = calculate_score([1, 1, 0, 1], 1)
+    assert complete_lunch.lunch_penalty == -4
+    assert complete_lunch.final_score == -1
+    assert missing_return.lunch_penalty == 0
+    assert missing_return.final_score == 2
+
+
 def test_approved_justification_is_not_penalized():
     result = calculate_score([0, 0, 0, 0], 0, justification_approved=True)
     assert result.final_score == 3

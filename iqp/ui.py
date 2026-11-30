@@ -308,6 +308,8 @@ def daily_page(session, user: User):
 
 def _daily_row_payload(row) -> dict:
     punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
+    lunch_value = row["Almoço (min)"]
+    lunch_minutes = None if lunch_value is None or pd.isna(lunch_value) else int(lunch_value)
     selected_status = str(row["Situação"] or "inconsistente")
     special_statuses = {"justificado", "falta", "folga", "ferias", "afastamento"}
     status = selected_status if selected_status in special_statuses else ("regular" if all(punches) else "inconsistente")
@@ -315,7 +317,7 @@ def _daily_row_payload(row) -> dict:
         "employee_id": int(row["employee_id"]),
         "punch_entry": punches[0], "punch_lunch_out": punches[1],
         "punch_lunch_in": punches[2], "punch_exit": punches[3],
-        "lunch_minutes": row["Almoço (min)"], "status": status,
+        "lunch_minutes": lunch_minutes, "status": status,
         "justification": row["Justificativa"],
         "justification_approved": bool(row["Aprovada"]), "notes": row["Observações"],
     }
@@ -399,6 +401,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             header_left.markdown("#### Controle diário de ponto")
             header_left.caption(f"{selected_date:%d/%m/%Y} · Marcado = bateu · Desmarcado = ausente")
             header_right.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
+            st.caption("**Intervalo:** vazio ou 60+ min = sem penalidade · 50–59 = −1 · 30–49 = −2 · 15–29 = −3 · 1–14 = −4 · 0 = −5. Aplicado somente com Almoço e Retorno marcados.")
             edited = st.data_editor(
                 source, hide_index=True, use_container_width=True,
                 height=min(760, 38 + len(source) * 35),
@@ -411,7 +414,10 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                     "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
                     "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
                     "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
-                    "Almoço (min)": st.column_config.NumberColumn("Almoço (min)", min_value=0, max_value=1440, step=1, width="small"),
+                    "Almoço (min)": st.column_config.NumberColumn(
+                        "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
+                        width="small", help="Somente números. Vazio não gera penalidade."
+                    ),
                     "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
                     "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
                     "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
