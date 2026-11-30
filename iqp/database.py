@@ -71,6 +71,9 @@ def initialize_database() -> bool:
             "scoring_snapshot": "JSONB DEFAULT '{}'::jsonb NOT NULL",
             "evaluated": "BOOLEAN DEFAULT TRUE NOT NULL",
         },
+        "company_settings": {
+            "scoring_version": "INTEGER DEFAULT 1 NOT NULL",
+        },
     }
     inspector = inspect(engine)
     with engine.begin() as conn:

@@ -130,6 +130,7 @@ class CompanySettings(TimestampMixin, Base):
     company_name: Mapped[str] = mapped_column(String(180), default="Minha empresa")
     default_lunch_minutes: Mapped[int] = mapped_column(Integer, default=60)
     default_schedule: Mapped[str] = mapped_column(String(120), default="08:00–18:00")
+    scoring_version: Mapped[int] = mapped_column(Integer, default=1)
     logo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     logo_mime: Mapped[str | None] = mapped_column(String(80), nullable=True)
 

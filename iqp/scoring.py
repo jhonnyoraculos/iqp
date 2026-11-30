@@ -17,14 +17,14 @@ class ScoreResult:
     evaluated: bool
 
 
-DEFAULT_BASE_SCORES = {4: 3, 3: 2, 2: 1, 1: 0, 0: -3}
+DEFAULT_BASE_SCORES = {4: 4, 3: 2, 2: 0, 1: -2, 0: -4}
 DEFAULT_LUNCH_PENALTIES = {
     "100": 0,
     "83": -1,
-    "50": -2,
-    "25": -3,
-    "1": -4,
-    "0": -5,
+    "50": -1,
+    "25": -1,
+    "1": -1,
+    "0": -1,
 }
 
 
@@ -33,10 +33,10 @@ def lunch_penalty(
     expected_minutes: int,
     penalties: Mapping[str, int] | None = None,
 ) -> int:
-    """Calcula a penalidade proporcional ao intervalo previsto.
+    """Calcula a penalidade configurável do intervalo previsto.
 
-    As chaves são limites percentuais mínimos: 100%, 83%, 50%, 25%, >0 e 0.
-    Para 60 minutos isso reproduz 60+, 50–59, 30–49, 15–29, 1–14 e 0.
+    Na regra padrão, qualquer duração informada abaixo do previsto vale -1.
+    O campo vazio é tratado antes e não gera penalidade.
     """
     if minutes is None:
         return 0
@@ -48,12 +48,12 @@ def lunch_penalty(
     if ratio >= 83.333333:
         return int(penalties.get("83", -1))
     if ratio >= 50:
-        return int(penalties.get("50", -2))
+        return int(penalties.get("50", -1))
     if ratio >= 25:
-        return int(penalties.get("25", -3))
+        return int(penalties.get("25", -1))
     if minutes > 0:
-        return int(penalties.get("1", -4))
-    return int(penalties.get("0", -5))
+        return int(penalties.get("1", -1))
+    return int(penalties.get("0", -1))
 
 
 def calculate_score(

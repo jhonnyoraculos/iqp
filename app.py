@@ -17,7 +17,7 @@ from iqp.auth import (
 )
 from iqp.database import database_url, get_session, initialize_database
 from iqp.models import User
-from iqp.services import ensure_defaults, seed_initial_employees
+from iqp.services import apply_unit_scoring_rules, ensure_defaults, seed_initial_employees
 from iqp.ui import (
     daily_page,
     dashboard_page,
@@ -51,6 +51,7 @@ def prepare_database() -> bool:
     try:
         ensure_defaults(bootstrap_session)
         seed_initial_employees(bootstrap_session)
+        apply_unit_scoring_rules(bootstrap_session)
     finally:
         bootstrap_session.close()
     return True

@@ -5,20 +5,20 @@ from iqp.ui import _format_daily_score
 
 
 def test_base_scores():
-    assert calculate_score([1, 1, 1, 1], None).final_score == 3
+    assert calculate_score([1, 1, 1, 1], None).final_score == 4
     assert calculate_score([1, 1, 1, 0], None).final_score == 2
-    assert calculate_score([1, 1, 0, 0], None).final_score == 1
-    assert calculate_score([1, 0, 0, 0], None).final_score == 0
-    assert calculate_score([0, 0, 0, 0], None).final_score == -3
+    assert calculate_score([1, 1, 0, 0], None).final_score == 0
+    assert calculate_score([1, 0, 0, 0], None).final_score == -2
+    assert calculate_score([0, 0, 0, 0], None).final_score == -4
 
 
 def test_lunch_penalties_for_sixty_minutes():
     assert lunch_penalty(60, 60) == 0
     assert lunch_penalty(50, 60) == -1
-    assert lunch_penalty(30, 60) == -2
-    assert lunch_penalty(15, 60) == -3
-    assert lunch_penalty(1, 60) == -4
-    assert lunch_penalty(0, 60) == -5
+    assert lunch_penalty(30, 60) == -1
+    assert lunch_penalty(15, 60) == -1
+    assert lunch_penalty(1, 60) == -1
+    assert lunch_penalty(0, 60) == -1
 
 
 def test_missing_lunch_punch_disables_lunch_penalty():
@@ -29,21 +29,21 @@ def test_missing_lunch_punch_disables_lunch_penalty():
 def test_blank_lunch_is_positive_even_with_both_lunch_punches():
     result = calculate_score([1, 1, 1, 1], None)
     assert result.lunch_penalty == 0
-    assert result.final_score == 3
+    assert result.final_score == 4
 
 
 def test_short_lunch_penalty_only_with_both_lunch_punches():
     complete_lunch = calculate_score([1, 1, 1, 1], 1)
     missing_return = calculate_score([1, 1, 0, 1], 1)
-    assert complete_lunch.lunch_penalty == -4
-    assert complete_lunch.final_score == -1
+    assert complete_lunch.lunch_penalty == -1
+    assert complete_lunch.final_score == 3
     assert missing_return.lunch_penalty == 0
     assert missing_return.final_score == 2
 
 
 def test_approved_justification_is_not_penalized():
     result = calculate_score([0, 0, 0, 0], 0, justification_approved=True)
-    assert result.final_score == 3
+    assert result.final_score == 4
 
 
 def test_leave_is_not_evaluated():

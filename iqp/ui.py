@@ -401,7 +401,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             header_left.markdown("#### Controle diário de ponto")
             header_left.caption(f"{selected_date:%d/%m/%Y} · Marcado = bateu · Desmarcado = ausente")
             header_right.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
-            st.caption("**Intervalo:** vazio ou 60+ min = sem penalidade · 50–59 = −1 · 30–49 = −2 · 15–29 = −3 · 1–14 = −4 · 0 = −5. Aplicado somente com Almoço e Retorno marcados.")
+            st.caption("**Pontuação:** cada batida marcada = +1 · cada batida ausente = −1. **Intervalo:** vazio ou no tempo previsto = sem penalidade · abaixo do previsto = −1, somente com Almoço e Retorno marcados.")
             edited = st.data_editor(
                 source, hide_index=True, use_container_width=True,
                 height=min(760, 38 + len(source) * 35),

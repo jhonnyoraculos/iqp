@@ -120,6 +120,59 @@ def seed_initial_employees(session) -> tuple[int, int]:
     return created, updated
 
 
+def apply_unit_scoring_rules(session) -> int:
+    """Migra uma vez para +1 por batida, -1 por ausência e -1 por almoço curto."""
+    settings = session.get(CompanySettings, 1)
+    if not settings or (settings.scoring_version or 1) >= 2:
+        return 0
+
+    desired_base = {str(k): value for k, value in DEFAULT_BASE_SCORES.items()}
+    desired_lunch = dict(DEFAULT_LUNCH_PENALTIES)
+    rules = list(session.scalars(select(ScoreRule)))
+    for rule in rules:
+        rule.base_scores = desired_base
+        rule.lunch_penalties = desired_lunch
+
+    records = list(
+        session.scalars(select(DailyRecord).options(joinedload(DailyRecord.employee))).unique()
+    )
+    for record in records:
+        expected = record.employee.expected_lunch_minutes
+        result = calculate_score(
+            [record.punch_entry, record.punch_lunch_out, record.punch_lunch_in, record.punch_exit],
+            record.lunch_minutes,
+            expected,
+            record.status,
+            record.justification_approved,
+            desired_base,
+            desired_lunch,
+        )
+        record.score = result.final_score
+        record.correct_punches = result.correct_punches
+        record.missing_punches = result.missing_punches
+        record.evaluated = result.evaluated
+        record.scoring_snapshot = {
+            "base_scores": desired_base,
+            "lunch_penalties": desired_lunch,
+            "expected_lunch_minutes": expected,
+            "base_score": result.base_score,
+            "lunch_penalty": result.lunch_penalty,
+            "version": 2,
+        }
+
+    settings.scoring_version = 2
+    audit(
+        session,
+        None,
+        "migrar",
+        "regra_pontuacao",
+        2,
+        {"registros_recalculados": len(records), "regra": "+1 marcado / -1 ausente / -1 almoço curto"},
+    )
+    session.commit()
+    return len(records)
+
+
 def current_score_rule(session, on_date: date) -> ScoreRule:
     rule = session.scalar(
         select(ScoreRule)
