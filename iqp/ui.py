@@ -176,8 +176,7 @@ def sidebar(user: User) -> str:
         choice = st.radio("Navegação", labels, label_visibility="collapsed")
         st.markdown(f'<div class="iqp-db">▱ &nbsp; Neon PostgreSQL<br><small>{user.username} · {user.profile}</small></div>', unsafe_allow_html=True)
         if st.button("Sair", use_container_width=True):
-            st.session_state.pop("user_id", None)
-            st.rerun()
+            return "__logout__"
     return choice.split("  ", 1)[-1]
 
 

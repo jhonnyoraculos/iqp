@@ -1,5 +1,6 @@
 from iqp.scoring import calculate_score, classification, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
+from iqp.auth import hash_remember_token
 
 
 def test_base_scores():
@@ -48,3 +49,11 @@ def test_initial_employee_list_is_complete_and_unique():
     assert len({row[1] for row in INITIAL_EMPLOYEES}) == 49
     assert sum(row[3] == "motorista" for row in INITIAL_EMPLOYEES) == 24
     assert sum(row[3] == "ajudante" for row in INITIAL_EMPLOYEES) == 25
+
+
+def test_remember_token_is_hashed_before_storage():
+    token = "token-secreto-do-navegador"
+    digest = hash_remember_token(token)
+    assert token not in digest
+    assert len(digest) == 64
+    assert digest == hash_remember_token(token)

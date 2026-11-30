@@ -1,9 +1,16 @@
 from __future__ import annotations
 
-import bcrypt
-from sqlalchemy import func, select
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
 
-from iqp.models import AuditLog, User
+import bcrypt
+from sqlalchemy import delete, func, select
+
+from iqp.models import AuditLog, RememberedSession, User
+
+
+REMEMBER_LOGIN_DAYS = 30
 
 
 def hash_password(password: str) -> str:
@@ -38,3 +45,52 @@ def create_user(session, username: str, password: str, profile: str = "administr
 def authenticate(session, username: str, password: str) -> User | None:
     user = session.scalar(select(User).where(User.username == username.strip().lower(), User.active.is_(True)))
     return user if user and verify_password(password, user.password_hash) else None
+
+
+def hash_remember_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_remember_token(session, user_id: int) -> str:
+    """Cria token aleatório; apenas seu hash é persistido no banco."""
+    now = datetime.now(timezone.utc)
+    session.execute(delete(RememberedSession).where(RememberedSession.expires_at < now))
+    token = secrets.token_urlsafe(48)
+    remembered = RememberedSession(
+        user_id=user_id,
+        token_hash=hash_remember_token(token),
+        expires_at=now + timedelta(days=REMEMBER_LOGIN_DAYS),
+    )
+    session.add(remembered)
+    session.flush()
+    session.add(AuditLog(user_id=user_id, action="lembrar_login", entity="sessao", entity_id=str(remembered.id)))
+    session.commit()
+    return token
+
+
+def authenticate_remember_token(session, token: str | None) -> User | None:
+    if not token:
+        return None
+    now = datetime.now(timezone.utc)
+    remembered = session.scalar(
+        select(RememberedSession).where(
+            RememberedSession.token_hash == hash_remember_token(token),
+            RememberedSession.revoked.is_(False),
+            RememberedSession.expires_at > now,
+        )
+    )
+    if not remembered:
+        return None
+    return session.scalar(select(User).where(User.id == remembered.user_id, User.active.is_(True)))
+
+
+def revoke_remember_token(session, token: str | None) -> None:
+    if not token:
+        return
+    remembered = session.scalar(
+        select(RememberedSession).where(RememberedSession.token_hash == hash_remember_token(token))
+    )
+    if remembered and not remembered.revoked:
+        remembered.revoked = True
+        session.add(AuditLog(user_id=remembered.user_id, action="sair", entity="sessao", entity_id=str(remembered.id)))
+        session.commit()

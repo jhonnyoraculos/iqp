@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import streamlit as st
+from streamlit_cookies_controller import CookieController, RemoveEmptyElementContainer
 
-from iqp.auth import authenticate, create_user, user_count
+from iqp.auth import (
+    REMEMBER_LOGIN_DAYS,
+    authenticate,
+    authenticate_remember_token,
+    create_remember_token,
+    create_user,
+    revoke_remember_token,
+    user_count,
+)
 from iqp.database import database_url, get_session, initialize_database
 from iqp.models import User
 from iqp.services import ensure_defaults, seed_initial_employees
@@ -27,6 +37,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+RemoveEmptyElementContainer()
+cookie_controller = CookieController(key="iqp_browser_cookies")
+AUTH_COOKIE_NAME = "iqp_remember_token"
 inject_css()
 
 
@@ -60,6 +73,21 @@ def load_user_snapshot(user_id: int | None) -> dict | None:
         }
     finally:
         auth_session.close()
+
+
+def remember_login(auth_session, user_id: int) -> None:
+    token = create_remember_token(auth_session, user_id)
+    max_age = REMEMBER_LOGIN_DAYS * 24 * 60 * 60
+    cookie_controller.set(
+        AUTH_COOKIE_NAME,
+        token,
+        expires=datetime.now(timezone.utc) + timedelta(days=REMEMBER_LOGIN_DAYS),
+        max_age=max_age,
+        secure=True,
+        same_site="lax",
+    )
+    st.session_state.user_id = user_id
+    load_user_snapshot.clear()
 
 
 def connection_screen():
@@ -103,12 +131,20 @@ if not st.session_state.users_exist:
             try:
                 user = create_user(session, username, password, "administrador")
                 st.session_state.users_exist = True
-                st.session_state.user_id = user.id
+                remember_login(session, user.id)
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
     st.stop()
 
+
+remember_token = cookie_controller.get(AUTH_COOKIE_NAME)
+if not st.session_state.get("user_id") and remember_token:
+    remembered_user = authenticate_remember_token(session, remember_token)
+    if remembered_user:
+        st.session_state.user_id = remembered_user.id
+    else:
+        cookie_controller.remove(AUTH_COOKIE_NAME, secure=True, same_site="lax")
 
 user_data = load_user_snapshot(st.session_state.get("user_id"))
 user = SimpleNamespace(**user_data) if user_data else None
@@ -122,7 +158,7 @@ if not user or not user.active:
     if submit:
         user = authenticate(session, username, password)
         if user:
-            st.session_state.user_id = user.id
+            remember_login(session, user.id)
             st.rerun()
         else:
             st.error("Usuário ou senha inválidos.")
@@ -130,6 +166,15 @@ if not user or not user.active:
 
 
 page = sidebar(user)
+if page == "__logout__":
+    revoke_remember_token(session, cookie_controller.get(AUTH_COOKIE_NAME))
+    if cookie_controller.get(AUTH_COOKIE_NAME):
+        cookie_controller.remove(AUTH_COOKIE_NAME, secure=True, same_site="lax")
+    st.session_state.pop("user_id", None)
+    load_user_snapshot.clear()
+    session.close()
+    st.rerun()
+
 pages = {
     "Dashboard": dashboard_page,
     "Lançamento diário": daily_page,

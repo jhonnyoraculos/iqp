@@ -10,7 +10,7 @@ Aplicativo Streamlit para avaliar a qualidade dos registros de ponto. Os dados s
 - dashboard, ranking normalizado, reincidências e análise individual;
 - histórico editável com auditoria;
 - relatórios PDF paginado, PNG A4 em 300 DPI e Excel;
-- autenticação com hash bcrypt e perfis administrador/visualizador;
+- autenticação com hash bcrypt, perfis administrador/visualizador e login lembrado por 30 dias no navegador;
 - criação automática de tabelas e migrações somente aditivas.
 
 Pontuação, regularidade das batidas e conformidade do almoço são indicadores independentes. Folgas, férias e afastamentos não entram na avaliação. O sistema não realiza descontos nem punições automáticas.
