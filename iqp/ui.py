@@ -99,6 +99,7 @@ def cached_daily_context(on_date: date) -> dict:
                     "justification": record.justification,
                     "justification_approved": record.justification_approved,
                     "notes": record.notes,
+                    "score": record.score,
                 }
                 for employee_id, record in existing.items()
             },
@@ -137,24 +138,28 @@ def inject_css():
     st.markdown("""
     <style>
     :root { --iqp-green:#08783e; --iqp-red:#ff4b4b; --iqp-blue:#4c8df6; --iqp-border:#e5e7eb; }
-    .stApp { background:#ffffff; color:#161616; }
-    [data-testid="stSidebar"] { background:#fbfbfb; border-right:1px solid var(--iqp-border); }
+    .stApp { background:#f6f8fa; color:#161616; }
+    [data-testid="stSidebar"] { background:#ffffff; border-right:1px solid var(--iqp-border); }
     [data-testid="stSidebar"] > div:first-child { padding-top:1.15rem; }
     [data-testid="stSidebar"] [data-testid="stRadio"] label {
         padding:.58rem .65rem; border-radius:8px; margin:.08rem 0; font-size:.94rem;
     }
     [data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) { background:#f3f4f6; font-weight:600; }
-    [data-testid="stMetric"] { background:white; border:1px solid var(--iqp-border); border-radius:12px; padding:14px 16px; }
-    div[data-testid="stVerticalBlockBorderWrapper"] { border-color:var(--iqp-border)!important; border-radius:14px!important; }
+    [data-testid="stMetric"] { background:white; border:1px solid var(--iqp-border); border-radius:14px; padding:15px 17px; box-shadow:0 2px 8px rgba(16,24,40,.04); }
+    div[data-testid="stVerticalBlockBorderWrapper"] { background:#fff; border-color:var(--iqp-border)!important; border-radius:16px!important; box-shadow:0 3px 14px rgba(16,24,40,.045); }
+    [data-testid="stDataFrame"], [data-testid="stDataEditor"] { border:1px solid #e6e9ed; border-radius:12px; overflow:hidden; }
     .iqp-brand { display:flex; gap:11px; align-items:center; padding:2px 2px 15px; border-bottom:1px solid #ddd; margin-bottom:12px; }
     .iqp-logo { width:22px; height:22px; border:2px solid #151515; border-radius:50%; display:grid; place-items:center; font-size:12px; }
     .iqp-brand strong { font-size:17px; display:block; } .iqp-brand small { color:#666; }
     .iqp-db { color:#6b6b6b; font-size:12px; border-top:1px solid #ddd; padding-top:18px; margin-top:22px; }
     .iqp-pill { display:inline-block; background:#f1f2f4; border-radius:999px; padding:3px 9px; font-size:11px; }
+    .iqp-autosave { color:#08783e; background:#ecf8f1; border:1px solid #ccebd9; border-radius:999px; padding:7px 12px; text-align:center; font-size:12px; font-weight:600; margin-top:3px; }
     .regular { color:var(--iqp-green); } .inconsistent { color:var(--iqp-red); }
-    h1 { font-size:1.75rem!important; letter-spacing:-.02em; } h2 { font-size:1.25rem!important; }
+    h1 { font-size:1.75rem!important; letter-spacing:-.025em; color:#14212b; } h2 { font-size:1.25rem!important; color:#14212b; }
     .block-container { max-width:1440px; padding-top:1.6rem; padding-bottom:3rem; }
     button[kind="primary"] { background:var(--iqp-green)!important; border-color:var(--iqp-green)!important; }
+    .stButton > button, .stDownloadButton > button { border-radius:10px; font-weight:500; }
+    [data-testid="stTabs"] button[role="tab"] { font-weight:600; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -297,94 +302,128 @@ def dashboard_page(session):
 
 def daily_page(session, user: User):
     st.title("Lançamento diário")
-    st.caption("Marque somente as batidas conferidas. Dias não salvos permanecem pendentes.")
+    st.caption("Clique nas batidas; cada alteração é salva automaticamente.")
     selected_date = st.date_input("Data do controle", date.today(), format="DD/MM/YYYY")
-    context = cached_daily_context(selected_date)
-    employees = context["employees"]
-    existing = context["records"]
-    if not employees:
-        st.info("Nenhum colaborador ativo está previsto para trabalhar nesta data.")
-        return
-    state_key = f"daily_regular_{selected_date.isoformat()}"
-    nonce_key = f"daily_nonce_{selected_date.isoformat()}"
-    mark_all = st.button("✓ Marcar todos como regulares", disabled=user.profile != "administrador")
-    if mark_all:
-        st.session_state[state_key] = True
-        st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
-    rows = []
-    for e in employees:
-        r = existing.get(e["id"])
-        mark = bool(st.session_state.get(state_key)) and not r
-        rows.append({
-            "employee_id": e["id"], "Colaborador": e["name"], "Matrícula": e["registration"],
-            "Entrada": r["punch_entry"] if r else mark, "Almoço": r["punch_lunch_out"] if r else mark,
-            "Retorno": r["punch_lunch_in"] if r else mark, "Saída": r["punch_exit"] if r else mark,
-            "Almoço (min)": r["lunch_minutes"] if r else (e["expected_lunch_minutes"] if mark else None),
-            "Situação": r["status"] if r else ("regular" if mark else "inconsistente"),
-            "Justificativa": r["justification"] if r else "", "Aprovada": r["justification_approved"] if r else False,
-            "Observações": r["notes"] if r else "",
-        })
-    source = pd.DataFrame(rows)
-    with st.container(border=True):
-        st.subheader("Controle diário de ponto")
-        st.caption(f"{selected_date:%d/%m/%Y} · {len(employees)} colaboradores previstos")
-        st.info("**Marcado = bateu o ponto. Desmarcado = batida ausente.** Ao salvar, todos os colaboradores desta grade serão confirmados.")
-        edited = st.data_editor(
-            source,
-            hide_index=True,
-            use_container_width=True,
-            disabled=["employee_id", "Colaborador", "Matrícula"] if user.profile == "administrador" else list(source.columns),
-            column_config={
-                "employee_id": None,
-                "Entrada": st.column_config.CheckboxColumn("Entrada"),
-                "Almoço": st.column_config.CheckboxColumn("Almoço"),
-                "Retorno": st.column_config.CheckboxColumn("Retorno"),
-                "Saída": st.column_config.CheckboxColumn("Saída"),
-                "Almoço (min)": st.column_config.NumberColumn("Almoço (min)", min_value=0, max_value=1440, step=1),
-                "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS),
-                "Aprovada": st.column_config.CheckboxColumn("Justif. aprovada"),
-            },
-            key=f"daily_editor_{selected_date}_{st.session_state.get(nonce_key, 0)}",
-        )
-        preview = []
-        employee_index = {employee["id"]: employee for employee in employees}
-        for _, row in edited.iterrows():
-            employee = employee_index[int(row["employee_id"])]
-            result = calculate_score(
-                [row["Entrada"], row["Almoço"], row["Retorno"], row["Saída"]],
-                None if pd.isna(row["Almoço (min)"]) else int(row["Almoço (min)"]),
-                employee["expected_lunch_minutes"], row["Situação"], bool(row["Aprovada"]),
-                context["base_scores"], context["lunch_penalties"],
-            )
-            preview.append(result.final_score)
-        edited["Pontos calculados"] = preview
-        st.caption("Prévia da pontuação — atualizada conforme as marcações acima")
-        points_preview = edited[["Colaborador", "Pontos calculados"]]
-        if not points_preview.empty:
-            st.dataframe(points_preview, hide_index=True, use_container_width=True, height=min(210, 38 + len(points_preview) * 35))
-        a, b, c = st.columns(3)
-        punch_count = edited[["Entrada", "Almoço", "Retorno", "Saída"]].fillna(False).astype(bool).sum(axis=1)
-        a.metric("Colaboradores na grade", len(edited))
-        b.metric("Com inconsistências", int((punch_count < 4).sum()))
-        c.metric("Batidas ausentes", int((4 - punch_count).sum()))
-        if st.button("Salvar todos os lançamentos do dia", type="primary", use_container_width=True, disabled=user.profile != "administrador"):
-            payload = []
-            for _, row in edited.iterrows():
-                punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
-                selected_status = str(row["Situação"] or "inconsistente")
-                status = selected_status if selected_status in {"justificado", "falta", "folga", "ferias", "afastamento"} else ("regular" if all(punches) else "inconsistente")
-                payload.append({
-                    "employee_id": row["employee_id"], "punch_entry": punches[0], "punch_lunch_out": punches[1],
-                    "punch_lunch_in": punches[2], "punch_exit": punches[3], "lunch_minutes": row["Almoço (min)"],
-                    "status": status, "justification": row["Justificativa"], "justification_approved": row["Aprovada"],
-                    "notes": row["Observações"],
-                })
-            count = save_daily_records(session, selected_date, payload, user.id)
+    daily_editor_fragment(selected_date, user.id, user.profile)
+
+
+def _daily_row_payload(row) -> dict:
+    punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
+    selected_status = str(row["Situação"] or "inconsistente")
+    special_statuses = {"justificado", "falta", "folga", "ferias", "afastamento"}
+    status = selected_status if selected_status in special_statuses else ("regular" if all(punches) else "inconsistente")
+    return {
+        "employee_id": int(row["employee_id"]),
+        "punch_entry": punches[0], "punch_lunch_out": punches[1],
+        "punch_lunch_in": punches[2], "punch_exit": punches[3],
+        "lunch_minutes": row["Almoço (min)"], "status": status,
+        "justification": row["Justificativa"],
+        "justification_approved": bool(row["Aprovada"]), "notes": row["Observações"],
+    }
+
+
+@st.fragment
+def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
+    daily_session = get_session()
+    try:
+        context = cached_daily_context(selected_date)
+        employees = context["employees"]
+        existing = context["records"]
+        if not employees:
+            st.info("Nenhum colaborador ativo está previsto para trabalhar nesta data.")
+            return
+
+        nonce_key = f"daily_nonce_{selected_date.isoformat()}"
+        message_key = f"daily_message_{selected_date.isoformat()}"
+        if st.session_state.pop(message_key, None):
+            st.toast("Alteração salva automaticamente", icon="✅")
+
+        saved_punches = [
+            sum(bool(record[field]) for field in ["punch_entry", "punch_lunch_out", "punch_lunch_in", "punch_exit"])
+            for record in existing.values()
+        ]
+        c1, c2, c3, c4 = st.columns([1, 1, 1, 1.25])
+        c1.metric("Previstos", len(employees))
+        c2.metric("Conferidos", f"{len(existing)}/{len(employees)}")
+        c3.metric("Regulares", sum(count == 4 for count in saved_punches))
+        mark_all = c4.button("✓ Marcar todos como regulares", use_container_width=True, disabled=user_profile != "administrador")
+
+        if mark_all:
+            payload = [
+                {
+                    "employee_id": employee["id"], "punch_entry": True, "punch_lunch_out": True,
+                    "punch_lunch_in": True, "punch_exit": True,
+                    "lunch_minutes": employee["expected_lunch_minutes"], "status": "regular",
+                    "justification": "", "justification_approved": False, "notes": "",
+                }
+                for employee in employees
+            ]
+            save_daily_records(daily_session, selected_date, payload, user_id)
             invalidate_data_cache()
-            st.session_state.pop(state_key, None)
             st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
-            st.success(f"{count} lançamentos salvos com sucesso.")
-            st.rerun()
+            st.session_state[message_key] = True
+            st.rerun(scope="fragment")
+
+        rows = []
+        for employee in employees:
+            record = existing.get(employee["id"])
+            points = record["score"] if record else None
+            rows.append({
+                "employee_id": employee["id"], "Colaborador": employee["name"],
+                "Matrícula": employee["registration"],
+                "Entrada": record["punch_entry"] if record else False,
+                "Almoço": record["punch_lunch_out"] if record else False,
+                "Retorno": record["punch_lunch_in"] if record else False,
+                "Saída": record["punch_exit"] if record else False,
+                "Pts.": "—" if points is None else (f"+{points}" if points > 0 else str(points)),
+                "Almoço (min)": record["lunch_minutes"] if record else None,
+                "Situação": record["status"] if record else "inconsistente",
+                "Justificativa": record["justification"] if record else "",
+                "Aprovada": record["justification_approved"] if record else False,
+                "Observações": record["notes"] if record else "",
+            })
+        source = pd.DataFrame(rows)
+        editor_key = f"daily_editor_{selected_date}_{st.session_state.get(nonce_key, 0)}"
+
+        with st.container(border=True):
+            header_left, header_right = st.columns([3, 1])
+            header_left.markdown("#### Controle diário de ponto")
+            header_left.caption(f"{selected_date:%d/%m/%Y} · Marcado = bateu · Desmarcado = ausente")
+            header_right.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
+            edited = st.data_editor(
+                source, hide_index=True, use_container_width=True,
+                height=min(760, 38 + len(source) * 35),
+                disabled=["employee_id", "Colaborador", "Matrícula", "Pts."] if user_profile == "administrador" else list(source.columns),
+                column_config={
+                    "employee_id": None,
+                    "Colaborador": st.column_config.TextColumn("Colaborador", width="large"),
+                    "Matrícula": st.column_config.TextColumn("Matrícula", width="small"),
+                    "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
+                    "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
+                    "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
+                    "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
+                    "Almoço (min)": st.column_config.NumberColumn("Almoço (min)", min_value=0, max_value=1440, step=1, width="small"),
+                    "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+                    "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
+                    "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
+                    "Observações": st.column_config.TextColumn("Observações", width="medium"),
+                    "Pts.": st.column_config.TextColumn("Pts.", width="small", help="Pontuação deste colaborador no dia"),
+                }, key=editor_key,
+            )
+
+        editor_state = st.session_state.get(editor_key, {})
+        changed_rows = editor_state.get("edited_rows", {}) if isinstance(editor_state, dict) else {}
+        if changed_rows and user_profile == "administrador":
+            indexes = sorted({int(index) for index in changed_rows})
+            payload = [_daily_row_payload(edited.iloc[index]) for index in indexes if 0 <= index < len(edited)]
+            if payload:
+                save_daily_records(daily_session, selected_date, payload, user_id)
+                invalidate_data_cache()
+                st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
+                st.session_state[message_key] = True
+                st.rerun(scope="fragment")
+    finally:
+        daily_session.close()
 
 
 def employees_page(session, user: User):
