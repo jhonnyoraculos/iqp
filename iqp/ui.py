@@ -302,8 +302,29 @@ def dashboard_page(session):
 def daily_page(session, user: User):
     st.title("Lançamento diário")
     st.caption("Clique nas batidas; cada alteração é salva automaticamente.")
-    selected_date = st.date_input("Data do controle", date.today(), format="DD/MM/YYYY")
-    daily_editor_fragment(selected_date, user.id, user.profile)
+    mode = st.segmented_control(
+        "Modo de lançamento",
+        ["Grade do dia", "Individual"],
+        default="Grade do dia",
+        key="daily_mode",
+    )
+    if mode == "Individual":
+        employees = list_employees(session, True)
+        if not employees:
+            st.info("Nenhum colaborador ativo cadastrado.")
+            return
+        c1, c2 = st.columns([2, 1])
+        selected_employee = c1.selectbox(
+            "Colaborador",
+            employees,
+            format_func=lambda employee: f"{employee.name} · {employee.registration}",
+            key="daily_individual_employee",
+        )
+        selected_date = c2.date_input("Data", date.today(), format="DD/MM/YYYY", key="daily_individual_date")
+        individual_daily_fragment(selected_date, selected_employee.id, user.id, user.profile)
+    else:
+        selected_date = st.date_input("Data do controle", date.today(), format="DD/MM/YYYY", key="daily_grid_date")
+        daily_editor_fragment(selected_date, user.id, user.profile)
 
 
 def _daily_row_payload(row) -> dict:
@@ -331,6 +352,27 @@ def _format_daily_score(points: int | None) -> str:
     if points < 0:
         return f"🔴 {points}"
     return "🟠 0"
+
+
+def _daily_editor_columns():
+    return {
+        "employee_id": None,
+        "Colaborador": st.column_config.TextColumn("Colaborador", width="large"),
+        "Matrícula": st.column_config.TextColumn("Matrícula", width="small"),
+        "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
+        "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
+        "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
+        "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
+        "Almoço (min)": st.column_config.NumberColumn(
+            "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
+            width="small", help="Somente números. Vazio não gera penalidade."
+        ),
+        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+        "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
+        "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
+        "Observações": st.column_config.TextColumn("Observações", width="medium"),
+        "Pts.": st.column_config.TextColumn("Pts.", width="small", help="🟢 positivo · 🟠 zero · 🔴 negativo"),
+    }
 
 
 @st.fragment
@@ -406,24 +448,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 source, hide_index=True, use_container_width=True,
                 height=min(760, 38 + len(source) * 35),
                 disabled=["employee_id", "Colaborador", "Matrícula", "Pts."] if user_profile == "administrador" else list(source.columns),
-                column_config={
-                    "employee_id": None,
-                    "Colaborador": st.column_config.TextColumn("Colaborador", width="large"),
-                    "Matrícula": st.column_config.TextColumn("Matrícula", width="small"),
-                    "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
-                    "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
-                    "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
-                    "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
-                    "Almoço (min)": st.column_config.NumberColumn(
-                        "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
-                        width="small", help="Somente números. Vazio não gera penalidade."
-                    ),
-                    "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
-                    "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
-                    "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
-                    "Observações": st.column_config.TextColumn("Observações", width="medium"),
-                    "Pts.": st.column_config.TextColumn("Pts.", width="small", help="🟢 positivo · 🟠 zero · 🔴 negativo"),
-                }, key=editor_key,
+                column_config=_daily_editor_columns(), key=editor_key,
             )
 
         editor_state = st.session_state.get(editor_key, {})
@@ -439,6 +464,103 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 st.rerun(scope="fragment")
     finally:
         daily_session.close()
+
+
+@st.fragment
+def individual_daily_fragment(selected_date: date, employee_id: int, user_id: int, user_profile: str):
+    individual_session = get_session()
+    try:
+        employee = individual_session.get(Employee, employee_id)
+        if not employee:
+            st.error("Colaborador não encontrado.")
+            return
+        record = individual_session.scalar(
+            select(DailyRecord).where(
+                DailyRecord.employee_id == employee_id,
+                DailyRecord.record_date == selected_date,
+            )
+        )
+        nonce_key = f"individual_nonce_{employee_id}_{selected_date.isoformat()}"
+        message_key = f"individual_message_{employee_id}_{selected_date.isoformat()}"
+        if st.session_state.pop(message_key, None):
+            st.toast("Lançamento individual salvo", icon="✅")
+
+        points = record.score if record else None
+        source = pd.DataFrame([{
+            "employee_id": employee.id,
+            "Colaborador": employee.name,
+            "Matrícula": employee.registration,
+            "Entrada": record.punch_entry if record else False,
+            "Almoço": record.punch_lunch_out if record else False,
+            "Retorno": record.punch_lunch_in if record else False,
+            "Saída": record.punch_exit if record else False,
+            "Almoço (min)": record.lunch_minutes if record else None,
+            "Situação": record.status if record else "inconsistente",
+            "Pts.": _format_daily_score(points),
+            "Justificativa": record.justification if record else "",
+            "Aprovada": record.justification_approved if record else False,
+            "Observações": record.notes if record else "",
+        }])
+        editor_key = f"individual_editor_{employee_id}_{selected_date}_{st.session_state.get(nonce_key, 0)}"
+
+        with st.container(border=True):
+            title_col, badge_col = st.columns([3, 1])
+            title_col.markdown(f"#### {employee.name}")
+            title_col.caption(f"{selected_date:%d/%m/%Y} · {employee.role or 'Cargo não informado'} · {employee.department or 'Setor não informado'}")
+            badge_col.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
+            st.caption("Cada batida marcada = +1 · cada ausência = −1 · intervalo abaixo do previsto = −1.")
+            edited = st.data_editor(
+                source,
+                hide_index=True,
+                use_container_width=True,
+                height=108,
+                disabled=["employee_id", "Colaborador", "Matrícula", "Pts."] if user_profile == "administrador" else list(source.columns),
+                column_config=_daily_editor_columns(),
+                key=editor_key,
+            )
+
+        editor_state = st.session_state.get(editor_key, {})
+        changed_rows = editor_state.get("edited_rows", {}) if isinstance(editor_state, dict) else {}
+        if changed_rows and user_profile == "administrador":
+            save_daily_records(individual_session, selected_date, [_daily_row_payload(edited.iloc[0])], user_id)
+            invalidate_data_cache()
+            st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
+            st.session_state[message_key] = True
+            st.rerun(scope="fragment")
+
+        month_start = selected_date.replace(day=1)
+        if selected_date.month == 12:
+            next_month = date(selected_date.year + 1, 1, 1)
+        else:
+            next_month = date(selected_date.year, selected_date.month + 1, 1)
+        month_end = next_month - timedelta(days=1)
+        month_frame = cached_records_frame(month_start, month_end, (employee_id,))
+        month_metrics = metrics(month_frame)
+
+        st.markdown(f"### Resumo de {month_start:%m/%Y}")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Dias avaliados", len(month_frame))
+        m2.metric("Pontos acumulados", month_metrics["score"])
+        m3.metric("Regularidade", _pct(month_metrics["punch_regularity"]))
+        m4.metric("Batidas ausentes", month_metrics["missing_punches"])
+
+        if month_frame.empty:
+            st.info("Este colaborador ainda não possui lançamentos no mês selecionado.")
+        else:
+            history = month_frame.sort_values("data", ascending=False).copy()
+            history["Data"] = pd.to_datetime(history["data"]).dt.strftime("%d/%m/%Y")
+            history["Batidas"] = history["batidas_corretas"].astype(int).astype(str) + "/4"
+            history["Ausentes"] = history["batidas_ausentes"].astype(int)
+            history["Pontos"] = history["pontos"].map(lambda value: _format_daily_score(int(value)))
+            history["Situação"] = history["situacao"].map(lambda value: STATUS_LABELS.get(value, str(value).title()))
+            history["Almoço"] = history["almoco_minutos"].map(lambda value: "—" if pd.isna(value) else f"{int(value)} min")
+            st.dataframe(
+                history[["Data", "Situação", "Batidas", "Ausentes", "Almoço", "Pontos", "observacoes"]].rename(columns={"observacoes": "Observações"}),
+                hide_index=True,
+                use_container_width=True,
+            )
+    finally:
+        individual_session.close()
 
 
 def employees_page(session, user: User):
