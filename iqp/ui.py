@@ -303,7 +303,7 @@ def dashboard_page(session):
 
 def daily_page(session, user: User):
     st.title("Lançamento diário")
-    st.caption("Clique nas batidas; cada alteração é salva automaticamente.")
+    st.caption("Escolha entre a conferência rápida do dia ou o preenchimento mensal individual.")
     mode = st.segmented_control(
         "Modo de lançamento",
         ["Grade do dia", "Individual"],
@@ -311,6 +311,7 @@ def daily_page(session, user: User):
         key="daily_mode",
     )
     if mode == "Individual":
+        st.info("No modo mensal, marque quantas batidas quiser sem recarregar. Salve uma única vez ao terminar.")
         employees = list_employees(session, True)
         if not employees:
             st.info("Nenhum colaborador ativo cadastrado.")
@@ -504,14 +505,14 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
         nonce_key = f"individual_nonce_{employee_id}_{month_key}"
         message_key = f"individual_message_{employee_id}_{month_key}"
         if st.session_state.pop(message_key, None):
-            st.toast("Lançamento individual salvo", icon="✅")
+            st.toast("Alterações do mês salvas", icon="✅")
         month_metrics = metrics(month_frame)
 
         with st.container(border=True):
             title_col, badge_col = st.columns([3, 1])
             title_col.markdown(f"#### {employee.name} · {reference_month:%m/%Y}")
             title_col.caption(f"{employee.role or 'Cargo não informado'} · {employee.department or 'Setor não informado'} · um dia por linha")
-            badge_col.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
+            badge_col.markdown('<div class="iqp-autosave">● Edição em lote</div>', unsafe_allow_html=True)
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Dias avaliados", len(month_frame))
             m2.metric("Pontos no mês", month_metrics["score"])
@@ -552,39 +553,48 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
             disabled_columns = ["employee_id", "record_date", "Data", "Dia", "Pts."]
             if user_profile != "administrador":
                 disabled_columns = list(source.columns)
-            edited = st.data_editor(
-                source,
-                hide_index=True,
-                use_container_width=True,
-                height=min(880, 42 + len(source) * 35),
-                disabled=disabled_columns,
-                column_config={
-                    "employee_id": None,
-                    "record_date": None,
-                    "Data": st.column_config.TextColumn("Data", width="small"),
-                    "Dia": st.column_config.TextColumn("Dia", width="small"),
-                    "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
-                    "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
-                    "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
-                    "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
-                    "Almoço (min)": st.column_config.NumberColumn(
-                        "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
-                        width="small", help="Vazio não gera penalidade."
-                    ),
-                    "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
-                    "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
-                    "Pts.": st.column_config.TextColumn("Pts.", width="small", help="🟢 positivo · 🟠 zero · 🔴 negativo"),
-                    "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
-                    "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
-                    "Observações": st.column_config.TextColumn("Observações", width="medium"),
-                },
-                key=editor_key,
-            )
+            with st.form(f"individual_month_form_{employee_id}_{month_key}", clear_on_submit=False):
+                edited = st.data_editor(
+                    source,
+                    hide_index=True,
+                    use_container_width=True,
+                    height=min(720, 42 + len(source) * 35),
+                    disabled=disabled_columns,
+                    column_config={
+                        "employee_id": None,
+                        "record_date": None,
+                        "Data": st.column_config.TextColumn("Data", width="small"),
+                        "Dia": st.column_config.TextColumn("Dia", width="small"),
+                        "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
+                        "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
+                        "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
+                        "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
+                        "Almoço (min)": st.column_config.NumberColumn(
+                            "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
+                            width="small", help="Vazio não gera penalidade."
+                        ),
+                        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+                        "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
+                        "Pts.": st.column_config.TextColumn("Pts.", width="small", help="Atualiza após salvar o lote"),
+                        "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
+                        "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
+                        "Observações": st.column_config.TextColumn("Observações", width="medium"),
+                    },
+                    key=editor_key,
+                )
+                submitted = st.form_submit_button(
+                    "Salvar alterações do mês",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=user_profile != "administrador",
+                )
 
-        editor_state = st.session_state.get(editor_key, {})
-        changed_rows = editor_state.get("edited_rows", {}) if isinstance(editor_state, dict) else {}
-        if changed_rows and user_profile == "administrador":
-            indexes = sorted({int(index) for index in changed_rows})
+        if submitted and user_profile == "administrador":
+            editable_columns = ["Entrada", "Almoço", "Retorno", "Saída", "Almoço (min)", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
+            equal_values = source[editable_columns].eq(edited[editable_columns])
+            equal_nulls = source[editable_columns].isna() & edited[editable_columns].isna()
+            changed_mask = ~(equal_values | equal_nulls).all(axis=1)
+            indexes = list(source.index[changed_mask])
             for index in indexes:
                 if 0 <= index < len(edited):
                     row = edited.iloc[index]
@@ -594,10 +604,13 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                         [_daily_row_payload(row)],
                         user_id,
                     )
-            invalidate_data_cache()
-            st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
-            st.session_state[message_key] = True
-            st.rerun(scope="fragment")
+            if indexes:
+                invalidate_data_cache()
+                st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1
+                st.session_state[message_key] = True
+                st.rerun(scope="fragment")
+            else:
+                st.toast("Nenhuma alteração para salvar", icon="ℹ️")
     finally:
         individual_session.close()
 
