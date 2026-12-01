@@ -46,7 +46,8 @@ STATUS_LABELS = {
 DAY_TYPE_LABELS = {
     "completa": "Completa (4)",
     "ate_almoco": "Até o almoço (2)",
-    "apos_almoco": "Após o almoço (2)",
+    "apos_almoco": "Após o almoço (3)",
+    "somente_tarde": "Somente à tarde (2)",
     "entrada_saida": "Entrada e saída (2)",
 }
 DAY_TYPE_OPTIONS = list(DAY_TYPE_LABELS.values())

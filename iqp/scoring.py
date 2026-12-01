@@ -8,7 +8,8 @@ NON_EVALUATED = {"folga", "ferias", "afastamento", "nao_conta"}
 DAY_TYPE_MASKS = {
     "completa": (True, True, True, True),
     "ate_almoco": (True, True, False, False),
-    "apos_almoco": (False, False, True, True),
+    "apos_almoco": (True, True, True, False),
+    "somente_tarde": (False, False, True, True),
     "entrada_saida": (True, False, False, True),
 }
 

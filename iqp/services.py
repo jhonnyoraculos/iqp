@@ -196,6 +196,53 @@ def current_score_rule(session, on_date: date) -> ScoreRule:
     return rule
 
 
+def apply_partial_day_v2(session) -> int:
+    """Atualiza uma vez a opção Após o almoço de 2 para 3 batidas esperadas."""
+    settings = session.get(CompanySettings, 1)
+    if not settings or (settings.scoring_version or 1) >= 3:
+        return 0
+    records = list(
+        session.scalars(
+            select(DailyRecord)
+            .where(DailyRecord.day_type == "apos_almoco")
+            .options(joinedload(DailyRecord.employee))
+        ).unique()
+    )
+    rules_by_date = {}
+    for record in records:
+        rule = rules_by_date.setdefault(record.record_date, current_score_rule(session, record.record_date))
+        expected = record.employee.expected_lunch_minutes
+        result = calculate_score(
+            [record.punch_entry, record.punch_lunch_out, record.punch_lunch_in, record.punch_exit],
+            record.lunch_minutes,
+            expected,
+            record.status,
+            record.justification_approved,
+            rule.base_scores,
+            rule.lunch_penalties,
+            expected_punch_mask=expected_mask_for_day_type(record.day_type),
+        )
+        record.score = result.final_score
+        record.correct_punches = result.correct_punches
+        record.missing_punches = result.missing_punches
+        record.expected_punches = result.expected_punches
+        record.evaluated = result.evaluated
+        record.scoring_snapshot = {
+            "base_scores": rule.base_scores,
+            "lunch_penalties": rule.lunch_penalties,
+            "expected_lunch_minutes": expected,
+            "base_score": result.base_score,
+            "lunch_penalty": result.lunch_penalty,
+            "day_type": record.day_type,
+            "expected_punches": result.expected_punches,
+            "version": 3,
+        }
+    settings.scoring_version = 3
+    audit(session, None, "migrar", "jornada_parcial", 3, {"registros_recalculados": len(records)})
+    session.commit()
+    return len(records)
+
+
 def current_classification_ranges(session, on_date: date | None = None) -> dict:
     on_date = on_date or date.today()
     rule = session.scalar(
