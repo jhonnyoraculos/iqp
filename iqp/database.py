@@ -70,6 +70,8 @@ def initialize_database() -> bool:
         "daily_records": {
             "scoring_snapshot": "JSONB DEFAULT '{}'::jsonb NOT NULL",
             "evaluated": "BOOLEAN DEFAULT TRUE NOT NULL",
+            "day_type": "VARCHAR(30) DEFAULT 'completa' NOT NULL",
+            "expected_punches": "INTEGER DEFAULT 4 NOT NULL",
         },
         "company_settings": {
             "scoring_version": "INTEGER DEFAULT 1 NOT NULL",

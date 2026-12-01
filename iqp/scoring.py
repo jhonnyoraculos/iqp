@@ -5,12 +5,19 @@ from typing import Mapping
 
 
 NON_EVALUATED = {"folga", "ferias", "afastamento", "nao_conta"}
+DAY_TYPE_MASKS = {
+    "completa": (True, True, True, True),
+    "ate_almoco": (True, True, False, False),
+    "apos_almoco": (False, False, True, True),
+    "entrada_saida": (True, False, False, True),
+}
 
 
 @dataclass(frozen=True)
 class ScoreResult:
     correct_punches: int
     missing_punches: int
+    expected_punches: int
     base_score: int
     lunch_penalty: int
     final_score: int
@@ -64,24 +71,31 @@ def calculate_score(
     justification_approved: bool = False,
     base_scores: Mapping[int | str, int] | None = None,
     lunch_penalties: Mapping[str, int] | None = None,
+    expected_punch_mask: list[bool] | tuple[bool, ...] | None = None,
 ) -> ScoreResult:
     """Aplica as regras diárias e mantém pontuação e regularidade separados."""
     status = (status or "regular").lower()
-    correct = sum(bool(item) for item in punches[:4])
-    missing = 4 - correct
+    expected_mask = tuple(expected_punch_mask or (True, True, True, True))[:4]
+    expected = sum(bool(item) for item in expected_mask)
+    correct = sum(bool(punches[index]) for index in range(4) if expected_mask[index])
+    missing = expected - correct
     if status in NON_EVALUATED:
-        return ScoreResult(correct, missing, 0, 0, 0, False)
+        return ScoreResult(correct, missing, expected, 0, 0, 0, False)
     scores = base_scores or DEFAULT_BASE_SCORES
-    base = int(scores.get(correct, scores.get(str(correct), 0)))
+    base = int(scores.get(correct, scores.get(str(correct), 0))) + (4 - expected)
     penalty = 0
-    lunch_known = len(punches) >= 3 and bool(punches[1]) and bool(punches[2])
+    lunch_known = expected_mask[1] and expected_mask[2] and bool(punches[1]) and bool(punches[2])
     if lunch_known and lunch_minutes is not None:
         penalty = lunch_penalty(lunch_minutes, expected_lunch_minutes, lunch_penalties)
     if justification_approved:
         penalty = 0
         # A justificativa aprovada não pune batidas ausentes.
-        base = int(scores.get(4, scores.get("4", 3)))
-    return ScoreResult(correct, missing, base, penalty, base + penalty, True)
+        base = int(scores.get(expected, scores.get(str(expected), 0))) + (4 - expected)
+    return ScoreResult(correct, missing, expected, base, penalty, base + penalty, True)
+
+
+def expected_mask_for_day_type(day_type: str | None) -> tuple[bool, bool, bool, bool]:
+    return DAY_TYPE_MASKS.get(day_type or "completa", DAY_TYPE_MASKS["completa"])
 
 
 def classification(regularity: float | None, ranges: Mapping[str, float] | None = None) -> str:

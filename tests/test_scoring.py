@@ -1,4 +1,4 @@
-from iqp.scoring import calculate_score, classification, lunch_penalty
+from iqp.scoring import calculate_score, classification, expected_mask_for_day_type, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
 from iqp.ui import _format_daily_score
@@ -55,6 +55,25 @@ def test_not_counted_day_is_neutral():
     result = calculate_score([0, 0, 0, 0], 0, status="nao_conta")
     assert result.evaluated is False
     assert result.final_score == 0
+
+
+def test_until_lunch_expects_only_two_punches():
+    mask = expected_mask_for_day_type("ate_almoco")
+    complete = calculate_score([1, 1, 0, 0], 10, expected_punch_mask=mask)
+    one_missing = calculate_score([1, 0, 0, 0], 10, expected_punch_mask=mask)
+    assert complete.expected_punches == 2
+    assert complete.correct_punches == 2
+    assert complete.missing_punches == 0
+    assert complete.final_score == 2
+    assert complete.lunch_penalty == 0
+    assert one_missing.final_score == 0
+
+
+def test_after_lunch_and_entry_exit_masks():
+    after_lunch = calculate_score([0, 0, 1, 1], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
+    entry_exit = calculate_score([1, 0, 0, 1], None, expected_punch_mask=expected_mask_for_day_type("entrada_saida"))
+    assert after_lunch.final_score == 2
+    assert entry_exit.final_score == 2
 
 
 def test_classification_boundaries():

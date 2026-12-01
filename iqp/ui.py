@@ -14,7 +14,7 @@ from iqp.auth import create_user, hash_password
 from iqp.database import get_session
 from iqp.models import AuditLog, ClassificationRule, CompanySettings, DailyRecord, Employee, ScoreRule, User
 from iqp.reports import automatic_analysis, build_excel, build_pdf, build_png_zip
-from iqp.scoring import calculate_score, classification
+from iqp.scoring import calculate_score, classification, expected_mask_for_day_type
 from iqp.services import (
     PUNCH_FIELDS,
     STATUS_OPTIONS,
@@ -43,6 +43,14 @@ STATUS_LABELS = {
     "falta": "Falta", "folga": "Folga", "ferias": "Férias", "afastamento": "Afastamento",
     "nao_conta": "Não contabilizado",
 }
+DAY_TYPE_LABELS = {
+    "completa": "Completa (4)",
+    "ate_almoco": "Até o almoço (2)",
+    "apos_almoco": "Após o almoço (2)",
+    "entrada_saida": "Entrada e saída (2)",
+}
+DAY_TYPE_OPTIONS = list(DAY_TYPE_LABELS.values())
+DAY_TYPE_VALUES = {label: value for value, label in DAY_TYPE_LABELS.items()}
 
 
 @st.cache_data(ttl=180, max_entries=64, show_spinner=False)
@@ -102,6 +110,9 @@ def cached_daily_context(on_date: date) -> dict:
                     "notes": record.notes,
                     "score": record.score,
                     "evaluated": record.evaluated,
+                    "day_type": record.day_type or "completa",
+                    "missing_punches": record.missing_punches,
+                    "expected_punches": record.expected_punches or 4,
                 }
                 for employee_id, record in existing.items()
             },
@@ -277,8 +288,8 @@ def dashboard_page(session):
         evo = frame[frame["avaliado"] == True].copy()  # noqa: E712
         evo["data"] = pd.to_datetime(evo["data"])
         freq = {"Diário": "D", "Semanal": "W", "Mensal": "ME", "Anual": "YE"}[granularity]
-        evo = evo.set_index("data").resample(freq).agg(corretas=("batidas_corretas", "sum"), dias=("colaborador_id", "count"))
-        evo["Regularidade"] = evo["corretas"] / (evo["dias"] * 4) * 100
+        evo = evo.set_index("data").resample(freq).agg(corretas=("batidas_corretas", "sum"), esperadas=("batidas_esperadas", "sum"))
+        evo["Regularidade"] = evo["corretas"] / evo["esperadas"] * 100
         fig = px.line(evo.reset_index(), x="data", y="Regularidade", markers=True, color_discrete_sequence=["#4c8df6"])
         fig.update_yaxes(range=[0, 100], ticksuffix="%")
         fig.update_layout(height=380, margin=dict(l=0, r=10, t=10, b=0), xaxis_title="", hovermode="x unified")
@@ -296,8 +307,8 @@ def dashboard_page(session):
         recurrent = recurrence(frame)
         st.dataframe(recurrent, hide_index=True, use_container_width=True) if not recurrent.empty else st.caption("Nenhuma reincidência (3+ ocorrências).")
         st.subheader("Comparativo por categoria")
-        cat = frame[frame["avaliado"] == True].groupby("categoria", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Dias=("data", "count"))  # noqa: E712
-        cat["Regularidade"] = cat["Corretas"] / (cat["Dias"] * 4) * 100
+        cat = frame[frame["avaliado"] == True].groupby("categoria", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Esperadas=("batidas_esperadas", "sum"))  # noqa: E712
+        cat["Regularidade"] = cat["Corretas"] / cat["Esperadas"] * 100
         st.dataframe(cat[["categoria", "Regularidade"]], hide_index=True, use_container_width=True)
 
 
@@ -334,6 +345,9 @@ def daily_page(session, user: User):
 
 def _daily_row_payload(row) -> dict:
     punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
+    day_type_value = str(row.get("Jornada", DAY_TYPE_LABELS["completa"]) or DAY_TYPE_LABELS["completa"])
+    day_type = DAY_TYPE_VALUES.get(day_type_value, day_type_value if day_type_value in DAY_TYPE_LABELS else "completa")
+    expected_mask = expected_mask_for_day_type(day_type)
     lunch_value = row["Almoço (min)"]
     lunch_minutes = None if lunch_value is None or pd.isna(lunch_value) else int(lunch_value)
     selected_status = str(row["Situação"] or "inconsistente")
@@ -341,9 +355,11 @@ def _daily_row_payload(row) -> dict:
     if bool(row.get("Não conta", False)):
         status = "nao_conta"
     else:
-        status = selected_status if selected_status in special_statuses else ("regular" if all(punches) else "inconsistente")
+        expected_complete = all(punches[index] for index in range(4) if expected_mask[index])
+        status = selected_status if selected_status in special_statuses else ("regular" if expected_complete else "inconsistente")
     return {
         "employee_id": int(row["employee_id"]),
+        "day_type": day_type,
         "punch_entry": punches[0], "punch_lunch_out": punches[1],
         "punch_lunch_in": punches[2], "punch_exit": punches[3],
         "lunch_minutes": lunch_minutes, "status": status,
@@ -369,6 +385,10 @@ def _daily_editor_columns():
         "employee_id": None,
         "Colaborador": st.column_config.TextColumn("Colaborador", width="large"),
         "Matrícula": st.column_config.TextColumn("Matrícula", width="small"),
+        "Jornada": st.column_config.SelectboxColumn(
+            "Jornada", options=DAY_TYPE_OPTIONS, width="medium",
+            help="Completa: 4 batidas · Até/Após almoço: 2 · Entrada e saída: 2"
+        ),
         "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
         "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
         "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
@@ -402,14 +422,14 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
         if st.session_state.pop(message_key, None):
             st.toast("Alteração salva automaticamente", icon="✅")
 
-        saved_punches = [
-            sum(bool(record[field]) for field in ["punch_entry", "punch_lunch_out", "punch_lunch_in", "punch_exit"])
+        regular_count = sum(
+            bool(record["evaluated"]) and int(record["missing_punches"]) == 0
             for record in existing.values()
-        ]
+        )
         c1, c2, c3, c4 = st.columns([1, 1, 1, 1.25])
         c1.metric("Previstos", len(employees))
         c2.metric("Conferidos", f"{len(existing)}/{len(employees)}")
-        c3.metric("Regulares", sum(count == 4 for count in saved_punches))
+        c3.metric("Regulares", regular_count)
         mark_all = c4.button("✓ Marcar todos como regulares", use_container_width=True, disabled=user_profile != "administrador")
 
         if mark_all:
@@ -417,6 +437,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 {
                     "employee_id": employee["id"], "punch_entry": True, "punch_lunch_out": True,
                     "punch_lunch_in": True, "punch_exit": True,
+                    "day_type": "completa",
                     "lunch_minutes": employee["expected_lunch_minutes"], "status": "regular",
                     "justification": "", "justification_approved": False, "notes": "",
                 }
@@ -437,6 +458,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             rows.append({
                 "employee_id": employee["id"], "Colaborador": employee["name"],
                 "Matrícula": employee["registration"],
+                "Jornada": DAY_TYPE_LABELS.get(record["day_type"], DAY_TYPE_LABELS["completa"]) if record else DAY_TYPE_LABELS["completa"],
                 "Entrada": record["punch_entry"] if record else False,
                 "Almoço": record["punch_lunch_out"] if record else False,
                 "Retorno": record["punch_lunch_in"] if record else False,
@@ -534,6 +556,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                     "record_date": current_day,
                     "Data": current_day.strftime("%d/%m/%Y"),
                     "Dia": weekday_names[current_day.weekday()],
+                    "Jornada": DAY_TYPE_LABELS.get(record["tipo_jornada"], DAY_TYPE_LABELS["completa"]) if record is not None else DAY_TYPE_LABELS["completa"],
                     "Entrada": bool(record["entrada"]) if record is not None else False,
                     "Almoço": bool(record["almoco_saida"]) if record is not None else False,
                     "Retorno": bool(record["almoco_retorno"]) if record is not None else False,
@@ -565,6 +588,10 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                         "record_date": None,
                         "Data": st.column_config.TextColumn("Data", width="small"),
                         "Dia": st.column_config.TextColumn("Dia", width="small"),
+                    "Jornada": st.column_config.SelectboxColumn(
+                        "Jornada", options=DAY_TYPE_OPTIONS, width="medium",
+                        help="Escolha quantas e quais batidas eram esperadas no dia"
+                    ),
                         "Entrada": st.column_config.CheckboxColumn("Entrada", width="small"),
                         "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
                         "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
@@ -590,7 +617,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                 )
 
         if submitted and user_profile == "administrador":
-            editable_columns = ["Entrada", "Almoço", "Retorno", "Saída", "Almoço (min)", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
+            editable_columns = ["Jornada", "Entrada", "Almoço", "Retorno", "Saída", "Almoço (min)", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
             equal_values = source[editable_columns].eq(edited[editable_columns])
             equal_nulls = source[editable_columns].isna() & edited[editable_columns].isna()
             changed_mask = ~(equal_values | equal_nulls).all(axis=1)
@@ -690,14 +717,14 @@ def individual_page(session):
     # Sequência atual de dias completamente regulares.
     streak = 0
     for _, row in frame.sort_values("data", ascending=False).iterrows():
-        if row["batidas_corretas"] == 4 and row["avaliado"]: streak += 1
+        if row["batidas_ausentes"] == 0 and row["avaliado"]: streak += 1
         else: break
     st.metric("Sequência de dias regulares", streak)
     c1, c2 = st.columns(2)
     with c1, st.container(border=True):
         monthly = frame.copy(); monthly["Mês"] = pd.to_datetime(monthly["data"]).dt.to_period("M").astype(str)
-        monthly = monthly.groupby("Mês", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Dias=("data", "count"))
-        monthly["Regularidade"] = monthly["Corretas"] / (monthly["Dias"] * 4) * 100
+        monthly = monthly.groupby("Mês", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Esperadas=("batidas_esperadas", "sum"))
+        monthly["Regularidade"] = monthly["Corretas"] / monthly["Esperadas"] * 100
         st.plotly_chart(px.line(monthly, x="Mês", y="Regularidade", markers=True, title="Evolução mensal", color_discrete_sequence=["#4c8df6"]), use_container_width=True)
     with c2, st.container(border=True):
         inc = punch_inconsistencies(frame)
