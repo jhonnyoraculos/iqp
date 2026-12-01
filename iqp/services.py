@@ -197,14 +197,14 @@ def current_score_rule(session, on_date: date) -> ScoreRule:
 
 
 def apply_partial_day_v2(session) -> int:
-    """Atualiza uma vez a opção Após o almoço de 2 para 3 batidas esperadas."""
+    """Recalcula jornadas parciais com as máscaras de batidas vigentes."""
     settings = session.get(CompanySettings, 1)
-    if not settings or (settings.scoring_version or 1) >= 3:
+    if not settings or (settings.scoring_version or 1) >= 4:
         return 0
     records = list(
         session.scalars(
             select(DailyRecord)
-            .where(DailyRecord.day_type == "apos_almoco")
+            .where(DailyRecord.day_type.in_(["ate_almoco", "apos_almoco", "somente_tarde", "entrada_saida"]))
             .options(joinedload(DailyRecord.employee))
         ).unique()
     )
@@ -235,10 +235,10 @@ def apply_partial_day_v2(session) -> int:
             "lunch_penalty": result.lunch_penalty,
             "day_type": record.day_type,
             "expected_punches": result.expected_punches,
-            "version": 3,
+            "version": 4,
         }
-    settings.scoring_version = 3
-    audit(session, None, "migrar", "jornada_parcial", 3, {"registros_recalculados": len(records)})
+    settings.scoring_version = 4
+    audit(session, None, "migrar", "jornada_parcial", 4, {"registros_recalculados": len(records)})
     session.commit()
     return len(records)
 

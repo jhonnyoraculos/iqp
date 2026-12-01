@@ -71,10 +71,14 @@ def test_until_lunch_expects_only_two_punches():
 
 def test_after_lunch_and_entry_exit_masks():
     after_lunch = calculate_score([1, 1, 1, 0], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
+    after_lunch_one_missing = calculate_score([1, 1, 0, 0], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
     afternoon_only = calculate_score([0, 0, 1, 1], None, expected_punch_mask=expected_mask_for_day_type("somente_tarde"))
     entry_exit = calculate_score([1, 0, 0, 1], None, expected_punch_mask=expected_mask_for_day_type("entrada_saida"))
     assert after_lunch.expected_punches == 3
     assert after_lunch.final_score == 3
+    assert after_lunch_one_missing.correct_punches == 2
+    assert after_lunch_one_missing.missing_punches == 1
+    assert after_lunch_one_missing.final_score == 1
     assert afternoon_only.final_score == 2
     assert entry_exit.final_score == 2
 

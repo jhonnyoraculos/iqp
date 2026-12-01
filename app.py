@@ -53,6 +53,7 @@ def prepare_database(schema_version: int) -> bool:
         seed_initial_employees(bootstrap_session)
         apply_unit_scoring_rules(bootstrap_session)
         apply_partial_day_v2(bootstrap_session)
+        st.cache_data.clear()
     finally:
         bootstrap_session.close()
     return True

@@ -14,7 +14,7 @@ from iqp.models import Base
 load_dotenv()
 
 # Incremente sempre que uma nova migração aditiva for incluída.
-DATABASE_SCHEMA_VERSION = 4
+DATABASE_SCHEMA_VERSION = 5
 
 
 def database_url() -> str | None:
