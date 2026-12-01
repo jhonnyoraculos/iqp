@@ -13,6 +13,9 @@ from iqp.models import Base
 
 load_dotenv()
 
+# Incremente sempre que uma nova migração aditiva for incluída.
+DATABASE_SCHEMA_VERSION = 3
+
 
 def database_url() -> str | None:
     try:
@@ -57,8 +60,9 @@ def get_session() -> Session:
 
 
 @st.cache_resource(show_spinner=False)
-def initialize_database() -> bool:
+def initialize_database(schema_version: int = DATABASE_SCHEMA_VERSION) -> bool:
     """Cria tabelas ausentes e aplica migrações aditivas seguras."""
+    _ = schema_version  # Faz a versão participar da chave do cache do Streamlit.
     engine = get_engine()
     Base.metadata.create_all(engine)
     # Migrações incrementais: somente ADD COLUMN, nunca removem dados.

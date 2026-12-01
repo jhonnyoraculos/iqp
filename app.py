@@ -15,7 +15,7 @@ from iqp.auth import (
     revoke_remember_token,
     user_count,
 )
-from iqp.database import database_url, get_session, initialize_database
+from iqp.database import DATABASE_SCHEMA_VERSION, database_url, get_session, initialize_database
 from iqp.models import User
 from iqp.services import apply_unit_scoring_rules, ensure_defaults, seed_initial_employees
 from iqp.ui import (
@@ -44,9 +44,9 @@ inject_css()
 
 
 @st.cache_resource(show_spinner=False)
-def prepare_database() -> bool:
+def prepare_database(schema_version: int) -> bool:
     """Executa DDL e carga de regras padrão uma única vez por processo."""
-    initialize_database()
+    initialize_database(schema_version)
     bootstrap_session = get_session()
     try:
         ensure_defaults(bootstrap_session)
@@ -104,7 +104,7 @@ if not database_url():
     connection_screen()
 
 try:
-    prepare_database()
+    prepare_database(DATABASE_SCHEMA_VERSION)
     session = get_session()
 except Exception as exc:
     st.error("Não foi possível conectar ao Neon PostgreSQL.")
