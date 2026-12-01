@@ -19,9 +19,9 @@ class ScoreResult:
     correct_punches: int
     missing_punches: int
     expected_punches: int
-    base_score: int
+    base_score: float
     lunch_penalty: int
-    final_score: int
+    final_score: float
     evaluated: bool
 
 
@@ -82,8 +82,9 @@ def calculate_score(
     missing = expected - correct
     if status in NON_EVALUATED:
         return ScoreResult(correct, missing, expected, 0, 0, 0, False)
-    scores = base_scores or DEFAULT_BASE_SCORES
-    base = int(scores.get(correct, scores.get(str(correct), 0))) + (4 - expected)
+    # A escala diária permanece sempre entre -4 e +4. O peso é
+    # distribuído igualmente pela quantidade de batidas esperadas.
+    base = round(((2 * correct - expected) * 4 / expected), 2) if expected else 0.0
     penalty = 0
     lunch_known = expected_mask[1] and expected_mask[2] and bool(punches[1]) and bool(punches[2])
     if lunch_known and lunch_minutes is not None:
@@ -91,8 +92,8 @@ def calculate_score(
     if justification_approved:
         penalty = 0
         # A justificativa aprovada não pune batidas ausentes.
-        base = int(scores.get(expected, scores.get(str(expected), 0))) + (4 - expected)
-    return ScoreResult(correct, missing, expected, base, penalty, base + penalty, True)
+        base = 4.0 if expected else 0.0
+    return ScoreResult(correct, missing, expected, base, penalty, round(base + penalty, 2), True)
 
 
 def expected_mask_for_day_type(day_type: str | None) -> tuple[bool, bool, bool, bool]:

@@ -34,7 +34,8 @@ def _fmt(value, suffix=""):
     if value is None:
         return "—"
     if isinstance(value, float):
-        return f"{value:.1f}{suffix}".replace(".", ",")
+        text = f"{value:.2f}".rstrip("0").rstrip(".")
+        return f"{text}{suffix}".replace(".", ",")
     return f"{value}{suffix}"
 
 
@@ -146,7 +147,7 @@ def build_pdf(
     else:
         rank_rows = [["#", "Colaborador", "Dias", "Pontos", "Regularidade", "Classificação"]]
         for i, row in rank.iterrows():
-            rank_rows.append([i + 1, str(row["Colaborador"])[:38], int(row["Dias"]), int(row["Pontos"]), _fmt(row["Regularidade"], "%"), row["Classificação"]])
+            rank_rows.append([i + 1, str(row["Colaborador"])[:38], int(row["Dias"]), _fmt(float(row["Pontos"])), _fmt(row["Regularidade"], "%"), row["Classificação"]])
         rt = Table(rank_rows, colWidths=[10 * mm, 65 * mm, 18 * mm, 20 * mm, 30 * mm, 35 * mm], repeatRows=1)
         rt.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#16202a")),
@@ -163,7 +164,7 @@ def build_pdf(
     for _, row in frame.sort_values("data", ascending=False).iterrows():
         details.append([
             pd.to_datetime(row["data"]).strftime("%d/%m/%Y"), str(row["colaborador"])[:28],
-            str(row["situacao"]).title(), int(row["batidas_ausentes"]), int(row["pontos"]),
+            str(row["situacao"]).title(), int(row["batidas_ausentes"]), _fmt(float(row["pontos"])),
             str(row["observacoes"] or "")[:42],
         ])
     dt = Table(details, colWidths=[22 * mm, 50 * mm, 27 * mm, 20 * mm, 18 * mm, 45 * mm], repeatRows=1)
@@ -229,7 +230,7 @@ def build_png_zip(frame: pd.DataFrame, ranges: dict, company_name: str, period: 
         chunk = rank.iloc[start : start + 25]
         fig, ax = plt.subplots(figsize=(8.27, 11.69), dpi=300, facecolor="white")
         ax.axis("off"); ax.set_title("Ranking de regularidade", loc="left", fontsize=15, pad=20)
-        data = [[i + start + 1, r["Colaborador"], int(r["Dias"]), int(r["Pontos"]), _fmt(r["Regularidade"], "%"), r["Classificação"]] for i, (_, r) in enumerate(chunk.iterrows())]
+        data = [[i + start + 1, r["Colaborador"], int(r["Dias"]), _fmt(float(r["Pontos"])), _fmt(r["Regularidade"], "%"), r["Classificação"]] for i, (_, r) in enumerate(chunk.iterrows())]
         table = ax.table(cellText=data, colLabels=["#", "Colaborador", "Dias", "Pontos", "Regularidade", "Classificação"], loc="upper center", cellLoc="left", colLoc="left")
         table.auto_set_font_size(False); table.set_fontsize(7); table.scale(1, 1.5)
         out = io.BytesIO(); fig.savefig(out, format="png", dpi=300, bbox_inches="tight", facecolor="white"); plt.close(fig)

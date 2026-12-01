@@ -6,6 +6,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -81,7 +82,7 @@ class DailyRecord(TimestampMixin, Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     justification: Mapped[str] = mapped_column(Text, default="")
     justification_approved: Mapped[bool] = mapped_column(Boolean, default=False)
-    score: Mapped[int] = mapped_column(Integer, default=0)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
     correct_punches: Mapped[int] = mapped_column(Integer, default=0)
     missing_punches: Mapped[int] = mapped_column(Integer, default=0)
     expected_punches: Mapped[int] = mapped_column(Integer, default=4)

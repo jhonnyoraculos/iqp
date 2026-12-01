@@ -247,7 +247,7 @@ def dashboard_page(session):
         st.subheader("Indicadores do período")
         cols = st.columns(4)
         cols[0].metric("Colaboradores avaliados", m["employees"])
-        cols[1].metric("Pontuação acumulada", m["score"], delta=m["score"] - previous["score"] if previous["employees"] else None, help="Variação sobre o período anterior de mesma duração")
+        cols[1].metric("Pontuação acumulada", _format_points_number(m["score"]), delta=_format_points_number(m["score"] - previous["score"]) if previous["employees"] else None, help="Variação sobre o período anterior de mesma duração")
         cols[2].metric("Média diária", f"{m['avg_score']:.2f}".replace(".", ","), delta=f"{m['avg_score'] - previous['avg_score']:.2f}" if previous["employees"] else None)
         regularity_delta = (m["punch_regularity"] - previous["punch_regularity"]) if m["punch_regularity"] is not None and previous["punch_regularity"] is not None else None
         cols[3].metric("Regularidade das batidas", _pct(m["punch_regularity"]), delta=None if regularity_delta is None else f"{regularity_delta:.1f} p.p.")
@@ -369,15 +369,22 @@ def _daily_row_payload(row) -> dict:
     }
 
 
-def _format_daily_score(points: int | None, evaluated: bool = True) -> str:
+def _format_points_number(points: float | int) -> str:
+    value = float(points)
+    if abs(value - round(value)) < 0.005:
+        return str(int(round(value)))
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _format_daily_score(points: float | None, evaluated: bool = True) -> str:
     if not evaluated:
         return "⚪ NC"
     if points is None:
         return "⚪ —"
     if points > 0:
-        return f"🟢 +{points}"
+        return f"🟢 +{_format_points_number(points)}"
     if points < 0:
-        return f"🔴 {points}"
+        return f"🔴 {_format_points_number(points)}"
     return "🟠 0"
 
 
@@ -538,7 +545,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
             badge_col.markdown('<div class="iqp-autosave">● Edição em lote</div>', unsafe_allow_html=True)
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Dias avaliados", len(month_frame))
-            m2.metric("Pontos no mês", month_metrics["score"])
+            m2.metric("Pontos no mês", _format_points_number(month_metrics["score"]))
             m3.metric("Regularidade", _pct(month_metrics["punch_regularity"]))
             m4.metric("Batidas ausentes", month_metrics["missing_punches"])
             st.caption("Cada batida marcada = +1 · cada ausência = −1 · intervalo abaixo do previsto = −1. Fins de semana começam como Folga.")
@@ -549,7 +556,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
             while current_day <= month_end:
                 record = existing_by_date.get(current_day)
                 scheduled = current_day.weekday() in (employee.workdays or [])
-                points = None if record is None else int(record["pontos"])
+                points = None if record is None else float(record["pontos"])
                 not_counted = bool(record is not None and record["situacao"] == "nao_conta")
                 displayed_status = "inconsistente" if not_counted else (record["situacao"] if record is not None else ("inconsistente" if scheduled else "folga"))
                 rows.append({
@@ -713,7 +720,7 @@ def individual_page(session):
         st.info("Sem lançamentos no período."); return
     m = metrics(frame); ranges = current_classification_ranges(session, end)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Pontos acumulados", m["score"]); c2.metric("Média diária", f"{m['avg_score']:.2f}".replace(".", ","))
+    c1.metric("Pontos acumulados", _format_points_number(m["score"])); c2.metric("Média diária", f"{m['avg_score']:.2f}".replace(".", ","))
     c3.metric("Regularidade", _pct(m["punch_regularity"])); c4.metric("Classificação", classification(m["punch_regularity"], ranges))
     # Sequência atual de dias completamente regulares.
     streak = 0
@@ -798,7 +805,7 @@ def reports_page(session):
     if frame.empty:
         st.info("Sem dados válidos para gerar o relatório."); return
     m = metrics(frame); cols = st.columns(4)
-    cols[0].metric("Colaboradores", m["employees"]); cols[1].metric("Pontos", m["score"])
+    cols[0].metric("Colaboradores", m["employees"]); cols[1].metric("Pontos", _format_points_number(m["score"]))
     cols[2].metric("Regularidade", _pct(m["punch_regularity"])); cols[3].metric("Inconsistências", m["inconsistencies"])
     st.write(automatic_analysis(frame, ranges))
     rank = ranking(frame, ranges)

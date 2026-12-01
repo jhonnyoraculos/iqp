@@ -14,7 +14,7 @@ from iqp.models import Base
 load_dotenv()
 
 # Incremente sempre que uma nova migração aditiva for incluída.
-DATABASE_SCHEMA_VERSION = 5
+DATABASE_SCHEMA_VERSION = 6
 
 
 def database_url() -> str | None:
@@ -90,5 +90,10 @@ def initialize_database(schema_version: int = DATABASE_SCHEMA_VERSION) -> bool:
             for column, definition in columns.items():
                 if column not in existing:
                     conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {definition}'))
+        if "daily_records" in inspector.get_table_names():
+            score_column = next((column for column in inspector.get_columns("daily_records") if column["name"] == "score"), None)
+            score_type = str(score_column["type"]).upper() if score_column else ""
+            if not any(name in score_type for name in ("DOUBLE", "REAL", "FLOAT", "NUMERIC", "DECIMAL")):
+                conn.execute(text('ALTER TABLE "daily_records" ALTER COLUMN "score" TYPE DOUBLE PRECISION USING "score"::double precision'))
     return True
 

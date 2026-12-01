@@ -64,7 +64,7 @@ def test_until_lunch_expects_only_two_punches():
     assert complete.expected_punches == 2
     assert complete.correct_punches == 2
     assert complete.missing_punches == 0
-    assert complete.final_score == 2
+    assert complete.final_score == 4
     assert complete.lunch_penalty == 0
     assert one_missing.final_score == 0
 
@@ -72,15 +72,17 @@ def test_until_lunch_expects_only_two_punches():
 def test_after_lunch_and_entry_exit_masks():
     after_lunch = calculate_score([1, 1, 1, 0], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
     after_lunch_one_missing = calculate_score([1, 1, 0, 0], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
+    after_lunch_two_missing = calculate_score([1, 0, 0, 0], None, expected_punch_mask=expected_mask_for_day_type("apos_almoco"))
     afternoon_only = calculate_score([0, 0, 1, 1], None, expected_punch_mask=expected_mask_for_day_type("somente_tarde"))
     entry_exit = calculate_score([1, 0, 0, 1], None, expected_punch_mask=expected_mask_for_day_type("entrada_saida"))
     assert after_lunch.expected_punches == 3
-    assert after_lunch.final_score == 3
+    assert after_lunch.final_score == 4
     assert after_lunch_one_missing.correct_punches == 2
     assert after_lunch_one_missing.missing_punches == 1
-    assert after_lunch_one_missing.final_score == 1
-    assert afternoon_only.final_score == 2
-    assert entry_exit.final_score == 2
+    assert after_lunch_one_missing.final_score == 1.33
+    assert after_lunch_two_missing.final_score == -1.33
+    assert afternoon_only.final_score == 4
+    assert entry_exit.final_score == 4
 
 
 def test_classification_boundaries():
@@ -109,6 +111,8 @@ def test_remember_token_is_hashed_before_storage():
 
 def test_daily_score_has_visible_color_indicator():
     assert _format_daily_score(3) == "🟢 +3"
+    assert _format_daily_score(1.33) == "🟢 +1,33"
+    assert _format_daily_score(-1.33) == "🔴 -1,33"
     assert _format_daily_score(0) == "🟠 0"
     assert _format_daily_score(-3) == "🔴 -3"
     assert _format_daily_score(None) == "⚪ —"

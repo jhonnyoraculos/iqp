@@ -243,6 +243,51 @@ def apply_partial_day_v2(session) -> int:
     return len(records)
 
 
+def apply_normalized_scale_v5(session) -> int:
+    """Recalcula todos os dias na escala fixa de -4 a +4 com duas casas."""
+    settings = session.get(CompanySettings, 1)
+    if not settings or (settings.scoring_version or 1) >= 5:
+        return 0
+    records = list(
+        session.scalars(select(DailyRecord).options(joinedload(DailyRecord.employee))).unique()
+    )
+    rules_by_date = {}
+    for record in records:
+        if record.record_date not in rules_by_date:
+            rules_by_date[record.record_date] = current_score_rule(session, record.record_date)
+        rule = rules_by_date[record.record_date]
+        expected_lunch = record.employee.expected_lunch_minutes
+        result = calculate_score(
+            [record.punch_entry, record.punch_lunch_out, record.punch_lunch_in, record.punch_exit],
+            record.lunch_minutes,
+            expected_lunch,
+            record.status,
+            record.justification_approved,
+            rule.base_scores,
+            rule.lunch_penalties,
+            expected_punch_mask=expected_mask_for_day_type(record.day_type),
+        )
+        record.score = result.final_score
+        record.correct_punches = result.correct_punches
+        record.missing_punches = result.missing_punches
+        record.expected_punches = result.expected_punches
+        record.evaluated = result.evaluated
+        record.scoring_snapshot = {
+            "base_scores": rule.base_scores,
+            "lunch_penalties": rule.lunch_penalties,
+            "expected_lunch_minutes": expected_lunch,
+            "base_score": result.base_score,
+            "lunch_penalty": result.lunch_penalty,
+            "day_type": record.day_type,
+            "expected_punches": result.expected_punches,
+            "version": 5,
+        }
+    settings.scoring_version = 5
+    audit(session, None, "migrar", "escala_normalizada", 5, {"registros_recalculados": len(records)})
+    session.commit()
+    return len(records)
+
+
 def current_classification_ranges(session, on_date: date | None = None) -> dict:
     on_date = on_date or date.today()
     rule = session.scalar(
@@ -451,7 +496,7 @@ def metrics(frame: pd.DataFrame) -> dict:
     short = lunch_known[lunch_known["almoco_minutos"] < lunch_known["intervalo_previsto"]]
     return {
         "employees": int(valid["colaborador_id"].nunique()),
-        "score": int(valid["pontos"].sum()),
+        "score": round(float(valid["pontos"].sum()), 2),
         "avg_score": float(valid["pontos"].mean()),
         "punch_regularity": float(valid["batidas_corretas"].sum() / valid["batidas_esperadas"].sum() * 100) if valid["batidas_esperadas"].sum() else None,
         "fully_regular": float((valid["batidas_ausentes"] == 0).mean() * 100),
