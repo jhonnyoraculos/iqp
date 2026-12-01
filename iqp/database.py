@@ -14,7 +14,7 @@ from iqp.models import Base
 load_dotenv()
 
 # Incremente sempre que uma nova migração aditiva for incluída.
-DATABASE_SCHEMA_VERSION = 6
+DATABASE_SCHEMA_VERSION = 7
 
 
 def database_url() -> str | None:
@@ -76,6 +76,8 @@ def initialize_database(schema_version: int = DATABASE_SCHEMA_VERSION) -> bool:
             "evaluated": "BOOLEAN DEFAULT TRUE NOT NULL",
             "day_type": "VARCHAR(30) DEFAULT 'completa' NOT NULL",
             "expected_punches": "INTEGER DEFAULT 4 NOT NULL",
+            "lunch_start": "TIME NULL",
+            "lunch_end": "TIME NULL",
         },
         "company_settings": {
             "scoring_version": "INTEGER DEFAULT 1 NOT NULL",

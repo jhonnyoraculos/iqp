@@ -21,6 +21,7 @@ from iqp.scoring import (
     DEFAULT_BASE_SCORES,
     DEFAULT_LUNCH_PENALTIES,
     calculate_score,
+    calculate_lunch_minutes,
     classification,
     expected_mask_for_day_type,
 )
@@ -378,6 +379,12 @@ def save_daily_records(session, on_date: date, rows: Iterable[dict], user_id: in
             punches = [bool(row.get(field)) for field in PUNCH_FIELDS]
             lunch = row.get("lunch_minutes")
             lunch = None if lunch is None or pd.isna(lunch) else int(lunch)
+            lunch_start = row.get("lunch_start")
+            lunch_end = row.get("lunch_end")
+            lunch_start = None if lunch_start is None or pd.isna(lunch_start) else lunch_start
+            lunch_end = None if lunch_end is None or pd.isna(lunch_end) else lunch_end
+            if lunch_start is not None or lunch_end is not None:
+                lunch = calculate_lunch_minutes(lunch_start, lunch_end)
             approved = bool(row.get("justification_approved", False))
             result = calculate_score(
                 punches,
@@ -393,6 +400,8 @@ def save_daily_records(session, on_date: date, rows: Iterable[dict], user_id: in
             for field, value in zip(PUNCH_FIELDS, punches):
                 setattr(record, field, value)
             record.lunch_minutes = lunch
+            record.lunch_start = lunch_start
+            record.lunch_end = lunch_end
             record.day_type = day_type
             record.status = status
             record.notes = str(row.get("notes") or "")
@@ -463,7 +472,7 @@ def query_records(
 def records_frame(records: list[DailyRecord]) -> pd.DataFrame:
     columns = [
         "id", "data", "colaborador_id", "colaborador", "matricula", "cargo", "setor", "categoria", "tipo_jornada",
-        "entrada", "almoco_saida", "almoco_retorno", "saida", "almoco_minutos", "intervalo_previsto",
+        "entrada", "almoco_saida", "almoco_retorno", "saida", "almoco_inicio", "almoco_fim", "almoco_minutos", "intervalo_previsto",
         "situacao", "justificativa", "aprovada", "observacoes", "pontos", "batidas_corretas",
         "batidas_ausentes", "batidas_esperadas", "avaliado",
     ]
@@ -475,7 +484,8 @@ def records_frame(records: list[DailyRecord]) -> pd.DataFrame:
             "matricula": e.registration, "cargo": e.role, "setor": e.department, "categoria": e.category,
             "tipo_jornada": r.day_type or "completa",
             "entrada": r.punch_entry, "almoco_saida": r.punch_lunch_out, "almoco_retorno": r.punch_lunch_in,
-            "saida": r.punch_exit, "almoco_minutos": r.lunch_minutes, "intervalo_previsto": e.expected_lunch_minutes,
+            "saida": r.punch_exit, "almoco_inicio": r.lunch_start, "almoco_fim": r.lunch_end,
+            "almoco_minutos": r.lunch_minutes, "intervalo_previsto": e.expected_lunch_minutes,
             "situacao": r.status, "justificativa": r.justification, "aprovada": r.justification_approved,
             "observacoes": r.notes, "pontos": r.score, "batidas_corretas": r.correct_punches,
             "batidas_ausentes": r.missing_punches, "batidas_esperadas": r.expected_punches or 4, "avaliado": r.evaluated,

@@ -1,4 +1,8 @@
-from iqp.scoring import calculate_score, classification, expected_mask_for_day_type, lunch_penalty
+from datetime import time
+
+import pytest
+
+from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
 from iqp.ui import _format_daily_score
@@ -19,6 +23,14 @@ def test_lunch_penalties_for_sixty_minutes():
     assert lunch_penalty(15, 60) == -1
     assert lunch_penalty(1, 60) == -1
     assert lunch_penalty(0, 60) == -1
+
+
+def test_lunch_minutes_are_calculated_from_times():
+    assert calculate_lunch_minutes(time(12, 0), time(13, 0)) == 60
+    assert calculate_lunch_minutes(time(12, 15), time(12, 50)) == 35
+    assert calculate_lunch_minutes(None, time(13, 0)) is None
+    with pytest.raises(ValueError):
+        calculate_lunch_minutes(time(13, 0), time(12, 0))
 
 
 def test_missing_lunch_punch_disables_lunch_penalty():

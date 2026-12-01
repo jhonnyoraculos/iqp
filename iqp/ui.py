@@ -14,7 +14,7 @@ from iqp.auth import create_user, hash_password
 from iqp.database import get_session
 from iqp.models import AuditLog, ClassificationRule, CompanySettings, DailyRecord, Employee, ScoreRule, User
 from iqp.reports import automatic_analysis, build_excel, build_pdf, build_png_zip
-from iqp.scoring import calculate_score, classification, expected_mask_for_day_type
+from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type
 from iqp.services import (
     PUNCH_FIELDS,
     STATUS_OPTIONS,
@@ -104,6 +104,8 @@ def cached_daily_context(on_date: date) -> dict:
                     "punch_lunch_out": record.punch_lunch_out,
                     "punch_lunch_in": record.punch_lunch_in,
                     "punch_exit": record.punch_exit,
+                    "lunch_start": record.lunch_start,
+                    "lunch_end": record.lunch_end,
                     "lunch_minutes": record.lunch_minutes,
                     "status": record.status,
                     "justification": record.justification,
@@ -346,11 +348,20 @@ def daily_page(session, user: User):
 
 def _daily_row_payload(row) -> dict:
     punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
+    lunch_start = row.get("Início almoço")
+    lunch_end = row.get("Fim almoço")
+    lunch_start = None if lunch_start is None or pd.isna(lunch_start) else lunch_start
+    lunch_end = None if lunch_end is None or pd.isna(lunch_end) else lunch_end
+    if lunch_start is not None:
+        punches[1] = True
+    if lunch_end is not None:
+        punches[2] = True
     day_type_value = str(row.get("Jornada", DAY_TYPE_LABELS["completa"]) or DAY_TYPE_LABELS["completa"])
     day_type = DAY_TYPE_VALUES.get(day_type_value, day_type_value if day_type_value in DAY_TYPE_LABELS else "completa")
     expected_mask = expected_mask_for_day_type(day_type)
-    lunch_value = row["Almoço (min)"]
-    lunch_minutes = None if lunch_value is None or pd.isna(lunch_value) else int(lunch_value)
+    displayed_minutes = row.get("Min.")
+    displayed_minutes = None if displayed_minutes is None or pd.isna(displayed_minutes) else int(displayed_minutes)
+    lunch_minutes = calculate_lunch_minutes(lunch_start, lunch_end) if lunch_start is not None or lunch_end is not None else displayed_minutes
     selected_status = str(row["Situação"] or "inconsistente")
     special_statuses = {"justificado", "falta", "folga", "ferias", "afastamento"}
     if bool(row.get("Não conta", False)):
@@ -363,6 +374,7 @@ def _daily_row_payload(row) -> dict:
         "day_type": day_type,
         "punch_entry": punches[0], "punch_lunch_out": punches[1],
         "punch_lunch_in": punches[2], "punch_exit": punches[3],
+        "lunch_start": lunch_start, "lunch_end": lunch_end,
         "lunch_minutes": lunch_minutes, "status": status,
         "justification": row["Justificativa"],
         "justification_approved": bool(row["Aprovada"]), "notes": row["Observações"],
@@ -401,9 +413,17 @@ def _daily_editor_columns():
         "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
         "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
         "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
-        "Almoço (min)": st.column_config.NumberColumn(
-            "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
-            width="small", help="Somente números. Vazio não gera penalidade."
+        "Início almoço": st.column_config.TimeColumn(
+            "Início almoço", format="HH:mm", step=300, width="small",
+            help="Horário em que saiu para o almoço"
+        ),
+        "Fim almoço": st.column_config.TimeColumn(
+            "Fim almoço", format="HH:mm", step=300, width="small",
+            help="Horário em que retornou do almoço"
+        ),
+        "Min.": st.column_config.NumberColumn(
+            "Min.", format="%d", width="small", disabled=True,
+            help="Calculado automaticamente após informar os dois horários"
         ),
         "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
@@ -471,7 +491,9 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 "Almoço": record["punch_lunch_out"] if record else False,
                 "Retorno": record["punch_lunch_in"] if record else False,
                 "Saída": record["punch_exit"] if record else False,
-                "Almoço (min)": record["lunch_minutes"] if record else None,
+                "Início almoço": record["lunch_start"] if record else None,
+                "Fim almoço": record["lunch_end"] if record else None,
+                "Min.": record["lunch_minutes"] if record else None,
                 "Situação": displayed_status,
                 "Não conta": not_counted,
                 "Pts.": _format_daily_score(points, bool(record["evaluated"]) if record else True),
@@ -499,7 +521,11 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
         changed_rows = editor_state.get("edited_rows", {}) if isinstance(editor_state, dict) else {}
         if changed_rows and user_profile == "administrador":
             indexes = sorted({int(index) for index in changed_rows})
-            payload = [_daily_row_payload(edited.iloc[index]) for index in indexes if 0 <= index < len(edited)]
+            try:
+                payload = [_daily_row_payload(edited.iloc[index]) for index in indexes if 0 <= index < len(edited)]
+            except ValueError as exc:
+                st.error(str(exc))
+                return
             if payload:
                 save_daily_records(daily_session, selected_date, payload, user_id)
                 invalidate_data_cache()
@@ -569,7 +595,9 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                     "Almoço": bool(record["almoco_saida"]) if record is not None else False,
                     "Retorno": bool(record["almoco_retorno"]) if record is not None else False,
                     "Saída": bool(record["saida"]) if record is not None else False,
-                    "Almoço (min)": record["almoco_minutos"] if record is not None else None,
+                    "Início almoço": record["almoco_inicio"] if record is not None else None,
+                    "Fim almoço": record["almoco_fim"] if record is not None else None,
+                    "Min.": record["almoco_minutos"] if record is not None else None,
                     "Situação": displayed_status,
                     "Não conta": not_counted,
                     "Pts.": _format_daily_score(points, bool(record["avaliado"]) if record is not None else True),
@@ -604,9 +632,15 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                         "Almoço": st.column_config.CheckboxColumn("Almoço", width="small"),
                         "Retorno": st.column_config.CheckboxColumn("Retorno", width="small"),
                         "Saída": st.column_config.CheckboxColumn("Saída", width="small"),
-                        "Almoço (min)": st.column_config.NumberColumn(
-                            "Almoço (min)", min_value=0, max_value=1440, step=1, format="%d",
-                            width="small", help="Vazio não gera penalidade."
+                        "Início almoço": st.column_config.TimeColumn(
+                            "Início almoço", format="HH:mm", step=300, width="small"
+                        ),
+                        "Fim almoço": st.column_config.TimeColumn(
+                            "Fim almoço", format="HH:mm", step=300, width="small"
+                        ),
+                        "Min.": st.column_config.NumberColumn(
+                            "Min.", format="%d", width="small", disabled=True,
+                            help="Calculado automaticamente após salvar"
                         ),
                         "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
                         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
@@ -625,20 +659,26 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                 )
 
         if submitted and user_profile == "administrador":
-            editable_columns = ["Jornada", "Entrada", "Almoço", "Retorno", "Saída", "Almoço (min)", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
+            editable_columns = ["Jornada", "Entrada", "Almoço", "Retorno", "Saída", "Início almoço", "Fim almoço", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
             equal_values = source[editable_columns].eq(edited[editable_columns])
             equal_nulls = source[editable_columns].isna() & edited[editable_columns].isna()
             changed_mask = ~(equal_values | equal_nulls).all(axis=1)
             indexes = list(source.index[changed_mask])
-            for index in indexes:
-                if 0 <= index < len(edited):
-                    row = edited.iloc[index]
-                    save_daily_records(
-                        individual_session,
-                        pd.to_datetime(row["record_date"]).date(),
-                        [_daily_row_payload(row)],
-                        user_id,
-                    )
+            try:
+                changed_payloads = [
+                    (pd.to_datetime(edited.iloc[index]["record_date"]).date(), _daily_row_payload(edited.iloc[index]))
+                    for index in indexes if 0 <= index < len(edited)
+                ]
+            except ValueError as exc:
+                st.error(str(exc))
+                return
+            for record_date, payload in changed_payloads:
+                save_daily_records(
+                    individual_session,
+                    record_date,
+                    [payload],
+                    user_id,
+                )
             if indexes:
                 invalidate_data_cache()
                 st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1

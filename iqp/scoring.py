@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import time
 from typing import Mapping
 
 
@@ -98,6 +99,16 @@ def calculate_score(
 
 def expected_mask_for_day_type(day_type: str | None) -> tuple[bool, bool, bool, bool]:
     return DAY_TYPE_MASKS.get(day_type or "completa", DAY_TYPE_MASKS["completa"])
+
+
+def calculate_lunch_minutes(start: time | None, end: time | None) -> int | None:
+    if start is None or end is None:
+        return None
+    start_total = start.hour * 60 + start.minute
+    end_total = end.hour * 60 + end.minute
+    if end_total < start_total:
+        raise ValueError("O fim do almoço deve ser posterior ao início.")
+    return end_total - start_total
 
 
 def classification(regularity: float | None, ranges: Mapping[str, float] | None = None) -> str:

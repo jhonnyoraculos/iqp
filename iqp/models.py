@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     Boolean,
@@ -12,6 +12,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    Time,
     UniqueConstraint,
     func,
 )
@@ -77,6 +78,8 @@ class DailyRecord(TimestampMixin, Base):
     punch_lunch_out: Mapped[bool] = mapped_column(Boolean, default=False)
     punch_lunch_in: Mapped[bool] = mapped_column(Boolean, default=False)
     punch_exit: Mapped[bool] = mapped_column(Boolean, default=False)
+    lunch_start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    lunch_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     lunch_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="inconsistente", index=True)
     notes: Mapped[str] = mapped_column(Text, default="")
