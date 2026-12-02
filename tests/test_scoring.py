@@ -1,11 +1,11 @@
-from datetime import time
+from datetime import date, time
 
 import pytest
 
 from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
-from iqp.ui import _format_daily_score
+from iqp.ui import _format_daily_score, last_closed_month
 
 
 def test_base_scores():
@@ -131,3 +131,8 @@ def test_daily_score_has_visible_color_indicator():
     assert _format_daily_score(-3) == "🔴 -3"
     assert _format_daily_score(None) == "⚪ —"
     assert _format_daily_score(0, evaluated=False) == "⚪ NC"
+
+
+def test_last_closed_month_handles_year_boundary():
+    assert last_closed_month(date(2026, 12, 2)) == date(2026, 11, 30)
+    assert last_closed_month(date(2027, 1, 10)) == date(2026, 12, 31)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.express as px
@@ -52,6 +53,11 @@ DAY_TYPE_LABELS = {
 }
 DAY_TYPE_OPTIONS = list(DAY_TYPE_LABELS.values())
 DAY_TYPE_VALUES = {label: value for value, label in DAY_TYPE_LABELS.items()}
+
+
+def last_closed_month(reference_date: date | None = None) -> date:
+    current = reference_date or datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    return current.replace(day=1) - timedelta(days=1)
 
 
 @st.cache_data(ttl=180, max_entries=64, show_spinner=False)
@@ -338,8 +344,9 @@ def daily_page(session, user: User):
             key="daily_individual_employee",
         )
         month_names = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
-        selected_month = c2.selectbox("Mês", range(1, 13), index=date.today().month - 1, format_func=lambda month: month_names[month - 1], key="daily_individual_month")
-        selected_year = c3.number_input("Ano", min_value=2020, max_value=2100, value=date.today().year, step=1, key="daily_individual_year")
+        default_month = last_closed_month()
+        selected_month = c2.selectbox("Mês", range(1, 13), index=default_month.month - 1, format_func=lambda month: month_names[month - 1], key="daily_individual_month")
+        selected_year = c3.number_input("Ano", min_value=2020, max_value=2100, value=default_month.year, step=1, key="daily_individual_year")
         individual_daily_fragment(date(int(selected_year), selected_month, 1), selected_employee.id, user.id, user.profile)
     else:
         selected_date = st.date_input("Data do controle", date.today(), format="DD/MM/YYYY", key="daily_grid_date")
