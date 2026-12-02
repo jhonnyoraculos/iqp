@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime, time
 from typing import Mapping
 
 
@@ -101,7 +101,30 @@ def expected_mask_for_day_type(day_type: str | None) -> tuple[bool, bool, bool, 
     return DAY_TYPE_MASKS.get(day_type or "completa", DAY_TYPE_MASKS["completa"])
 
 
-def calculate_lunch_minutes(start: time | None, end: time | None) -> int | None:
+def normalize_time(value) -> time | None:
+    if value is None:
+        return None
+    if isinstance(value, time):
+        return value
+    if isinstance(value, datetime):
+        return value.time().replace(microsecond=0)
+    if hasattr(value, "to_pydatetime"):
+        converted = value.to_pydatetime()
+        return converted.time().replace(microsecond=0) if isinstance(converted, datetime) else converted
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return time.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(f"Horário inválido: {value}") from exc
+    raise ValueError(f"Formato de horário não reconhecido: {type(value).__name__}")
+
+
+def calculate_lunch_minutes(start: time | str | None, end: time | str | None) -> int | None:
+    start = normalize_time(start)
+    end = normalize_time(end)
     if start is None or end is None:
         return None
     start_total = start.hour * 60 + start.minute

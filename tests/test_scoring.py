@@ -28,6 +28,8 @@ def test_lunch_penalties_for_sixty_minutes():
 def test_lunch_minutes_are_calculated_from_times():
     assert calculate_lunch_minutes(time(12, 0), time(13, 0)) == 60
     assert calculate_lunch_minutes(time(12, 15), time(12, 50)) == 35
+    assert calculate_lunch_minutes("12:00", "13:00") == 60
+    assert calculate_lunch_minutes("12:15:00", "12:50:00") == 35
     assert calculate_lunch_minutes(None, time(13, 0)) is None
     with pytest.raises(ValueError):
         calculate_lunch_minutes(time(13, 0), time(12, 0))

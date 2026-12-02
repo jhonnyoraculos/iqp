@@ -14,7 +14,7 @@ from iqp.auth import create_user, hash_password
 from iqp.database import get_session
 from iqp.models import AuditLog, ClassificationRule, CompanySettings, DailyRecord, Employee, ScoreRule, User
 from iqp.reports import automatic_analysis, build_excel, build_pdf, build_png_zip
-from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type
+from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type, normalize_time
 from iqp.services import (
     PUNCH_FIELDS,
     STATUS_OPTIONS,
@@ -350,8 +350,8 @@ def _daily_row_payload(row) -> dict:
     punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
     lunch_start = row.get("Início almoço")
     lunch_end = row.get("Fim almoço")
-    lunch_start = None if lunch_start is None or pd.isna(lunch_start) else lunch_start
-    lunch_end = None if lunch_end is None or pd.isna(lunch_end) else lunch_end
+    lunch_start = None if lunch_start is None or pd.isna(lunch_start) else normalize_time(lunch_start)
+    lunch_end = None if lunch_end is None or pd.isna(lunch_end) else normalize_time(lunch_end)
     if lunch_start is not None:
         punches[1] = True
     if lunch_end is not None:

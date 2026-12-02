@@ -24,6 +24,7 @@ from iqp.scoring import (
     calculate_lunch_minutes,
     classification,
     expected_mask_for_day_type,
+    normalize_time,
 )
 
 
@@ -381,8 +382,8 @@ def save_daily_records(session, on_date: date, rows: Iterable[dict], user_id: in
             lunch = None if lunch is None or pd.isna(lunch) else int(lunch)
             lunch_start = row.get("lunch_start")
             lunch_end = row.get("lunch_end")
-            lunch_start = None if lunch_start is None or pd.isna(lunch_start) else lunch_start
-            lunch_end = None if lunch_end is None or pd.isna(lunch_end) else lunch_end
+            lunch_start = None if lunch_start is None or pd.isna(lunch_start) else normalize_time(lunch_start)
+            lunch_end = None if lunch_end is None or pd.isna(lunch_end) else normalize_time(lunch_end)
             if lunch_start is not None or lunch_end is not None:
                 lunch = calculate_lunch_minutes(lunch_start, lunch_end)
             approved = bool(row.get("justification_approved", False))
