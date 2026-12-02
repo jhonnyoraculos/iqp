@@ -210,10 +210,18 @@ def admin_required(user: User) -> bool:
 
 
 def period_filters(session, key: str = "global"):
-    today = date.today()
+    closed_end = last_closed_month()
+    closed_start = closed_end.replace(day=1)
+    start_key = f"{key}_start"
+    end_key = f"{key}_end"
+    default_marker = f"{key}_closed_period_default_v1"
+    if not st.session_state.get(default_marker):
+        st.session_state[start_key] = closed_start
+        st.session_state[end_key] = closed_end
+        st.session_state[default_marker] = True
     c1, c2, c3, c4, c5 = st.columns([1.1, 1.1, 2, 1.5, 1.5])
-    start = c1.date_input("De", today.replace(day=1), key=f"{key}_start")
-    end = c2.date_input("Até", today, key=f"{key}_end")
+    start = c1.date_input("De", key=start_key, format="DD/MM/YYYY")
+    end = c2.date_input("Até", key=end_key, format="DD/MM/YYYY")
     employees = list_employees(session)
     selected_names = c3.multiselect("Colaboradores", [e.name for e in employees], key=f"{key}_employees")
     selected_ids = [e.id for e in employees if e.name in selected_names]
