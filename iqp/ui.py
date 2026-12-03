@@ -451,11 +451,11 @@ def _daily_editor_columns():
             "Min.", format="%d", width="small", disabled=True,
             help="Calculado automaticamente após informar os dois horários"
         ),
-        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
         "Sem batidas": st.column_config.CheckboxColumn(
             "Sem batidas (−4)", width="small",
             help="Registra que nenhuma batida foi feita no dia e aplica −4 pontos"
         ),
+        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
         "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
         "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
@@ -528,8 +528,8 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 "Início almoço": record["lunch_start"] if record else None,
                 "Fim almoço": record["lunch_end"] if record else None,
                 "Min.": record["lunch_minutes"] if record else None,
-                "Situação": displayed_status,
                 "Sem batidas": no_punches,
+                "Situação": displayed_status,
                 "Não conta": not_counted,
                 "Pts.": _format_daily_score(points, bool(record["evaluated"]) if record else True),
                 "Justificativa": record["justification"] if record else "",
@@ -638,8 +638,8 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                     "Início almoço": record["almoco_inicio"] if record is not None else None,
                     "Fim almoço": record["almoco_fim"] if record is not None else None,
                     "Min.": record["almoco_minutos"] if record is not None else None,
-                    "Situação": displayed_status,
                     "Sem batidas": no_punches,
+                    "Situação": displayed_status,
                     "Não conta": not_counted,
                     "Pts.": _format_daily_score(points, bool(record["avaliado"]) if record is not None else True),
                     "Justificativa": record["justificativa"] if record is not None else "",
@@ -683,11 +683,11 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                             "Min.", format="%d", width="small", disabled=True,
                             help="Calculado automaticamente após salvar"
                         ),
-                        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
                         "Sem batidas": st.column_config.CheckboxColumn(
                             "Sem batidas (−4)", width="small",
                             help="Registra o dia com as quatro batidas ausentes e aplica −4 pontos"
                         ),
+                        "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
                         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
                         "Pts.": st.column_config.TextColumn("Pts.", width="small", help="Atualiza após salvar o lote"),
                         "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
