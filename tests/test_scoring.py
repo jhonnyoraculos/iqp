@@ -7,7 +7,7 @@ from iqp.scoring import calculate_lunch_minutes, calculate_score, classification
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
 from iqp.services import metrics
-from iqp.ui import _format_daily_score, last_closed_month
+from iqp.ui import _daily_row_payload, _format_daily_score, last_closed_month
 
 
 def test_base_scores():
@@ -77,6 +77,36 @@ def test_short_lunch_is_half_irregular_in_metrics():
     assert result["punch_regularity"] == 87.5
     assert result["fully_regular"] == 0
     assert result["inconsistencies"] == 0.5
+
+
+def test_no_punches_action_forces_four_absences_and_minus_four():
+    payload = _daily_row_payload(pd.Series({
+        "employee_id": 7,
+        "Jornada": "Completa (4)",
+        "Entrada": True,
+        "Almoço": True,
+        "Retorno": True,
+        "Saída": True,
+        "Início almoço": time(12, 0),
+        "Fim almoço": time(13, 0),
+        "Min.": 60,
+        "Situação": "regular",
+        "Sem batidas": True,
+        "Não conta": True,
+        "Justificativa": "",
+        "Aprovada": True,
+        "Observações": "",
+    }))
+    punches = [
+        payload["punch_entry"], payload["punch_lunch_out"],
+        payload["punch_lunch_in"], payload["punch_exit"],
+    ]
+    assert punches == [False, False, False, False]
+    assert payload["status"] == "inconsistente"
+    assert payload["lunch_start"] is None
+    assert payload["lunch_end"] is None
+    assert payload["justification_approved"] is False
+    assert calculate_score(punches, payload["lunch_minutes"]).final_score == -4
 
 
 def test_approved_justification_is_not_penalized():

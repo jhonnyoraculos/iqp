@@ -363,6 +363,7 @@ def daily_page(session, user: User):
 
 
 def _daily_row_payload(row) -> dict:
+    no_punches = bool(row.get("Sem batidas", False))
     punches = [bool(row["Entrada"]), bool(row["Almoço"]), bool(row["Retorno"]), bool(row["Saída"])]
     lunch_start = row.get("Início almoço")
     lunch_end = row.get("Fim almoço")
@@ -372,15 +373,23 @@ def _daily_row_payload(row) -> dict:
         punches[1] = True
     if lunch_end is not None:
         punches[2] = True
+    if no_punches:
+        punches = [False, False, False, False]
+        lunch_start = None
+        lunch_end = None
     day_type_value = str(row.get("Jornada", DAY_TYPE_LABELS["completa"]) or DAY_TYPE_LABELS["completa"])
     day_type = DAY_TYPE_VALUES.get(day_type_value, day_type_value if day_type_value in DAY_TYPE_LABELS else "completa")
     expected_mask = expected_mask_for_day_type(day_type)
     displayed_minutes = row.get("Min.")
     displayed_minutes = None if displayed_minutes is None or pd.isna(displayed_minutes) else int(displayed_minutes)
     lunch_minutes = calculate_lunch_minutes(lunch_start, lunch_end) if lunch_start is not None or lunch_end is not None else displayed_minutes
+    if no_punches:
+        lunch_minutes = None
     selected_status = str(row["Situação"] or "inconsistente")
     special_statuses = {"justificado", "falta", "folga", "ferias", "afastamento"}
-    if bool(row.get("Não conta", False)):
+    if no_punches:
+        status = "inconsistente"
+    elif bool(row.get("Não conta", False)):
         status = "nao_conta"
     else:
         expected_complete = all(punches[index] for index in range(4) if expected_mask[index])
@@ -393,7 +402,8 @@ def _daily_row_payload(row) -> dict:
         "lunch_start": lunch_start, "lunch_end": lunch_end,
         "lunch_minutes": lunch_minutes, "status": status,
         "justification": row["Justificativa"],
-        "justification_approved": bool(row["Aprovada"]), "notes": row["Observações"],
+        "justification_approved": False if no_punches else bool(row["Aprovada"]),
+        "notes": row["Observações"],
     }
 
 
@@ -442,6 +452,10 @@ def _daily_editor_columns():
             help="Calculado automaticamente após informar os dois horários"
         ),
         "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+        "Sem batidas": st.column_config.CheckboxColumn(
+            "Sem batidas (−4)", width="small",
+            help="Registra que nenhuma batida foi feita no dia e aplica −4 pontos"
+        ),
         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
         "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
         "Aprovada": st.column_config.CheckboxColumn("Aprovada", width="small"),
@@ -498,6 +512,10 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             record = existing.get(employee["id"])
             points = record["score"] if record else None
             not_counted = bool(record and record["status"] == "nao_conta")
+            no_punches = bool(
+                record and record["evaluated"] and record["status"] in {"inconsistente", "falta"}
+                and float(record["score"]) == -4
+            )
             displayed_status = "inconsistente" if not_counted else (record["status"] if record else "inconsistente")
             rows.append({
                 "employee_id": employee["id"], "Colaborador": employee["name"],
@@ -511,6 +529,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
                 "Fim almoço": record["lunch_end"] if record else None,
                 "Min.": record["lunch_minutes"] if record else None,
                 "Situação": displayed_status,
+                "Sem batidas": no_punches,
                 "Não conta": not_counted,
                 "Pts.": _format_daily_score(points, bool(record["evaluated"]) if record else True),
                 "Justificativa": record["justification"] if record else "",
@@ -525,7 +544,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             header_left.markdown("#### Controle diário de ponto")
             header_left.caption(f"{selected_date:%d/%m/%Y} · Marcado = bateu · Desmarcado = ausente")
             header_right.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
-            st.caption("**Pontuação:** cada batida marcada = +1 · cada batida ausente = −1. **Intervalo:** vazio ou no tempo previsto = sem penalidade · abaixo do previsto = −1,5 e situação inconsistente, somente com Almoço e Retorno marcados.")
+            st.caption("**Sem batidas (−4):** use quando nenhuma batida foi feita no dia. **Não conta:** dia neutro, sem ganho nem perda. Intervalo abaixo do previsto = −1,5.")
             edited = st.data_editor(
                 source, hide_index=True, use_container_width=True,
                 height=min(760, 38 + len(source) * 35),
@@ -600,6 +619,11 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                 scheduled = current_day.weekday() in (employee.workdays or [])
                 points = None if record is None else float(record["pontos"])
                 not_counted = bool(record is not None and record["situacao"] == "nao_conta")
+                no_punches = bool(
+                    record is not None and record["avaliado"]
+                    and record["situacao"] in {"inconsistente", "falta"}
+                    and float(record["pontos"]) == -4
+                )
                 displayed_status = "inconsistente" if not_counted else (record["situacao"] if record is not None else ("inconsistente" if scheduled else "folga"))
                 rows.append({
                     "employee_id": employee.id,
@@ -615,6 +639,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                     "Fim almoço": record["almoco_fim"] if record is not None else None,
                     "Min.": record["almoco_minutos"] if record is not None else None,
                     "Situação": displayed_status,
+                    "Sem batidas": no_punches,
                     "Não conta": not_counted,
                     "Pts.": _format_daily_score(points, bool(record["avaliado"]) if record is not None else True),
                     "Justificativa": record["justificativa"] if record is not None else "",
@@ -659,6 +684,10 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                             help="Calculado automaticamente após salvar"
                         ),
                         "Situação": st.column_config.SelectboxColumn("Situação", options=STATUS_OPTIONS, width="medium"),
+                        "Sem batidas": st.column_config.CheckboxColumn(
+                            "Sem batidas (−4)", width="small",
+                            help="Registra o dia com as quatro batidas ausentes e aplica −4 pontos"
+                        ),
                         "Não conta": st.column_config.CheckboxColumn("Não conta", width="small", help="Dia neutro: não ganha nem perde pontos"),
                         "Pts.": st.column_config.TextColumn("Pts.", width="small", help="Atualiza após salvar o lote"),
                         "Justificativa": st.column_config.TextColumn("Justificativa", width="medium"),
@@ -675,7 +704,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
                 )
 
         if submitted and user_profile == "administrador":
-            editable_columns = ["Jornada", "Entrada", "Almoço", "Retorno", "Saída", "Início almoço", "Fim almoço", "Situação", "Não conta", "Justificativa", "Aprovada", "Observações"]
+            editable_columns = ["Jornada", "Entrada", "Almoço", "Retorno", "Saída", "Início almoço", "Fim almoço", "Situação", "Sem batidas", "Não conta", "Justificativa", "Aprovada", "Observações"]
             equal_values = source[editable_columns].eq(edited[editable_columns])
             equal_nulls = source[editable_columns].isna() & edited[editable_columns].isna()
             changed_mask = ~(equal_values | equal_nulls).all(axis=1)
