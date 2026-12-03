@@ -266,7 +266,7 @@ def dashboard_page(session):
         cols[1].metric("Pontuação acumulada", _format_points_number(m["score"]), delta=_format_points_number(m["score"] - previous["score"]) if previous["employees"] else None, help="Variação sobre o período anterior de mesma duração")
         cols[2].metric("Média diária", f"{m['avg_score']:.2f}".replace(".", ","), delta=f"{m['avg_score'] - previous['avg_score']:.2f}" if previous["employees"] else None)
         regularity_delta = (m["punch_regularity"] - previous["punch_regularity"]) if m["punch_regularity"] is not None and previous["punch_regularity"] is not None else None
-        cols[3].metric("Regularidade das batidas", _pct(m["punch_regularity"]), delta=None if regularity_delta is None else f"{regularity_delta:.1f} p.p.")
+        cols[3].metric("Regularidade geral", _pct(m["punch_regularity"]), delta=None if regularity_delta is None else f"{regularity_delta:.1f} p.p.")
         cols = st.columns(4)
         cols[0].metric("Dias totalmente regulares", _pct(m["fully_regular"]))
         cols[1].metric("Conformidade do almoço", _pct(m["lunch_compliance"]))
@@ -295,9 +295,10 @@ def dashboard_page(session):
             "Monday": "Segunda", "Tuesday": "Terça", "Wednesday": "Quarta", "Thursday": "Quinta",
             "Friday": "Sexta", "Saturday": "Sábado", "Sunday": "Domingo",
         })
-        weekdays = weekdays.groupby("Dia", as_index=False)["batidas_ausentes"].sum()
-        fig = px.bar(weekdays, x="Dia", y="batidas_ausentes", color_discrete_sequence=["#d8a33e"])
-        fig.update_layout(height=310, margin=dict(l=0, r=10, t=10, b=0), yaxis_title="Ausências", xaxis_title="")
+        weekdays["irregularidades"] = weekdays["batidas_ausentes"] + weekdays["almoco_reduzido"].astype(float) * 0.5
+        weekdays = weekdays.groupby("Dia", as_index=False)["irregularidades"].sum()
+        fig = px.bar(weekdays, x="Dia", y="irregularidades", color_discrete_sequence=["#d8a33e"])
+        fig.update_layout(height=310, margin=dict(l=0, r=10, t=10, b=0), yaxis_title="Irregularidades", xaxis_title="")
         st.plotly_chart(fig, use_container_width=True)
     with st.container(border=True):
         st.subheader("Evolução da regularidade")
@@ -305,7 +306,7 @@ def dashboard_page(session):
         evo = frame[frame["avaliado"] == True].copy()  # noqa: E712
         evo["data"] = pd.to_datetime(evo["data"])
         freq = {"Diário": "D", "Semanal": "W", "Mensal": "ME", "Anual": "YE"}[granularity]
-        evo = evo.set_index("data").resample(freq).agg(corretas=("batidas_corretas", "sum"), esperadas=("batidas_esperadas", "sum"))
+        evo = evo.set_index("data").resample(freq).agg(corretas=("creditos_regularidade", "sum"), esperadas=("batidas_esperadas", "sum"))
         evo["Regularidade"] = evo["corretas"] / evo["esperadas"] * 100
         fig = px.line(evo.reset_index(), x="data", y="Regularidade", markers=True, color_discrete_sequence=["#4c8df6"])
         fig.update_yaxes(range=[0, 100], ticksuffix="%")
@@ -324,7 +325,7 @@ def dashboard_page(session):
         recurrent = recurrence(frame)
         st.dataframe(recurrent, hide_index=True, use_container_width=True) if not recurrent.empty else st.caption("Nenhuma reincidência (3+ ocorrências).")
         st.subheader("Comparativo por categoria")
-        cat = frame[frame["avaliado"] == True].groupby("categoria", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Esperadas=("batidas_esperadas", "sum"))  # noqa: E712
+        cat = frame[frame["avaliado"] == True].groupby("categoria", as_index=False).agg(Corretas=("creditos_regularidade", "sum"), Esperadas=("batidas_esperadas", "sum"))  # noqa: E712
         cat["Regularidade"] = cat["Corretas"] / cat["Esperadas"] * 100
         st.dataframe(cat[["categoria", "Regularidade"]], hide_index=True, use_container_width=True)
 
@@ -466,7 +467,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             st.toast("Alteração salva automaticamente", icon="✅")
 
         regular_count = sum(
-            bool(record["evaluated"]) and int(record["missing_punches"]) == 0
+            bool(record["evaluated"]) and record["status"] == "regular"
             for record in existing.values()
         )
         c1, c2, c3, c4 = st.columns([1, 1, 1, 1.25])
@@ -524,7 +525,7 @@ def daily_editor_fragment(selected_date: date, user_id: int, user_profile: str):
             header_left.markdown("#### Controle diário de ponto")
             header_left.caption(f"{selected_date:%d/%m/%Y} · Marcado = bateu · Desmarcado = ausente")
             header_right.markdown('<div class="iqp-autosave">● Salvamento automático</div>', unsafe_allow_html=True)
-            st.caption("**Pontuação:** cada batida marcada = +1 · cada batida ausente = −1. **Intervalo:** vazio ou no tempo previsto = sem penalidade · abaixo do previsto = −1, somente com Almoço e Retorno marcados.")
+            st.caption("**Pontuação:** cada batida marcada = +1 · cada batida ausente = −1. **Intervalo:** vazio ou no tempo previsto = sem penalidade · abaixo do previsto = −1,5 e situação inconsistente, somente com Almoço e Retorno marcados.")
             edited = st.data_editor(
                 source, hide_index=True, use_container_width=True,
                 height=min(760, 38 + len(source) * 35),
@@ -589,7 +590,7 @@ def individual_daily_fragment(reference_month: date, employee_id: int, user_id: 
             m2.metric("Pontos no mês", _format_points_number(month_metrics["score"]))
             m3.metric("Regularidade", _pct(month_metrics["punch_regularity"]))
             m4.metric("Batidas ausentes", month_metrics["missing_punches"])
-            st.caption("Cada batida marcada = +1 · cada ausência = −1 · intervalo abaixo do previsto = −1. Fins de semana começam como Folga.")
+            st.caption("Cada batida marcada = +1 · cada ausência = −1 · intervalo abaixo do previsto = −1,5. Fins de semana começam como Folga.")
 
             weekday_names = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
             rows = []
@@ -786,7 +787,7 @@ def individual_page(session):
     c1, c2 = st.columns(2)
     with c1, st.container(border=True):
         monthly = frame.copy(); monthly["Mês"] = pd.to_datetime(monthly["data"]).dt.to_period("M").astype(str)
-        monthly = monthly.groupby("Mês", as_index=False).agg(Corretas=("batidas_corretas", "sum"), Esperadas=("batidas_esperadas", "sum"))
+        monthly = monthly.groupby("Mês", as_index=False).agg(Corretas=("creditos_regularidade", "sum"), Esperadas=("batidas_esperadas", "sum"))
         monthly["Regularidade"] = monthly["Corretas"] / monthly["Esperadas"] * 100
         st.plotly_chart(px.line(monthly, x="Mês", y="Regularidade", markers=True, title="Evolução mensal", color_discrete_sequence=["#4c8df6"]), use_container_width=True)
     with c2, st.container(border=True):
@@ -912,7 +913,7 @@ def settings_page(session, user: User):
             labels = [("100", "100%+"), ("83", "83–99%"), ("50", "50–82%"), ("25", "25–49%"), ("1", "1–24%"), ("0", "0%")]
             cols = st.columns(6); penalties = {}
             for i, (key, label) in enumerate(labels):
-                penalties[key] = cols[i].number_input(label, value=int(rule.lunch_penalties.get(key, 0)), key=f"pen_{key}")
+                penalties[key] = cols[i].number_input(label, value=float(rule.lunch_penalties.get(key, 0)), step=0.5, key=f"pen_{key}")
             submit = st.form_submit_button("Criar nova regra", type="primary")
         if submit:
             existing = session.scalar(select(ScoreRule).where(ScoreRule.effective_from == effective))

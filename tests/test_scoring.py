@@ -1,10 +1,12 @@
 from datetime import date, time
 
+import pandas as pd
 import pytest
 
 from iqp.scoring import calculate_lunch_minutes, calculate_score, classification, expected_mask_for_day_type, lunch_penalty
 from iqp.initial_employees import INITIAL_EMPLOYEES
 from iqp.auth import hash_remember_token
+from iqp.services import metrics
 from iqp.ui import _format_daily_score, last_closed_month
 
 
@@ -18,11 +20,11 @@ def test_base_scores():
 
 def test_lunch_penalties_for_sixty_minutes():
     assert lunch_penalty(60, 60) == 0
-    assert lunch_penalty(50, 60) == -1
-    assert lunch_penalty(30, 60) == -1
-    assert lunch_penalty(15, 60) == -1
-    assert lunch_penalty(1, 60) == -1
-    assert lunch_penalty(0, 60) == -1
+    assert lunch_penalty(50, 60) == -1.5
+    assert lunch_penalty(30, 60) == -1.5
+    assert lunch_penalty(15, 60) == -1.5
+    assert lunch_penalty(1, 60) == -1.5
+    assert lunch_penalty(0, 60) == -1.5
 
 
 def test_lunch_minutes_are_calculated_from_times():
@@ -49,10 +51,32 @@ def test_blank_lunch_is_positive_even_with_both_lunch_punches():
 def test_short_lunch_penalty_only_with_both_lunch_punches():
     complete_lunch = calculate_score([1, 1, 1, 1], 1)
     missing_return = calculate_score([1, 1, 0, 1], 1)
-    assert complete_lunch.lunch_penalty == -1
-    assert complete_lunch.final_score == 3
+    assert complete_lunch.lunch_penalty == -1.5
+    assert complete_lunch.final_score == 2.5
     assert missing_return.lunch_penalty == 0
     assert missing_return.final_score == 2
+
+
+def test_short_lunch_is_half_irregular_in_metrics():
+    frame = pd.DataFrame([{
+        "avaliado": True,
+        "colaborador_id": 1,
+        "tipo_jornada": "completa",
+        "pontos": 2.5,
+        "batidas_corretas": 4,
+        "batidas_esperadas": 4,
+        "batidas_ausentes": 0,
+        "almoco_saida": True,
+        "almoco_retorno": True,
+        "almoco_minutos": 45,
+        "intervalo_previsto": 60,
+        "almoco_reduzido": True,
+        "creditos_regularidade": 3.5,
+    }])
+    result = metrics(frame)
+    assert result["punch_regularity"] == 87.5
+    assert result["fully_regular"] == 0
+    assert result["inconsistencies"] == 0.5
 
 
 def test_approved_justification_is_not_penalized():

@@ -290,6 +290,57 @@ def apply_normalized_scale_v5(session) -> int:
     return len(records)
 
 
+def apply_short_lunch_v6(session) -> int:
+    """Aplica -1,5 ao almoco curto e corrige os registros existentes."""
+    settings = session.get(CompanySettings, 1)
+    if not settings or (settings.scoring_version or 1) >= 6:
+        return 0
+    desired_lunch = dict(DEFAULT_LUNCH_PENALTIES)
+    for rule in session.scalars(select(ScoreRule)):
+        rule.lunch_penalties = desired_lunch
+    records = list(
+        session.scalars(select(DailyRecord).options(joinedload(DailyRecord.employee))).unique()
+    )
+    rules_by_date = {}
+    for record in records:
+        rule = rules_by_date.setdefault(record.record_date, current_score_rule(session, record.record_date))
+        expected_lunch = record.employee.expected_lunch_minutes
+        result = calculate_score(
+            [record.punch_entry, record.punch_lunch_out, record.punch_lunch_in, record.punch_exit],
+            record.lunch_minutes,
+            expected_lunch,
+            record.status,
+            record.justification_approved,
+            rule.base_scores,
+            desired_lunch,
+            expected_punch_mask=expected_mask_for_day_type(record.day_type),
+        )
+        record.score = result.final_score
+        record.correct_punches = result.correct_punches
+        record.missing_punches = result.missing_punches
+        record.expected_punches = result.expected_punches
+        record.evaluated = result.evaluated
+        if record.status in {"regular", "inconsistente"}:
+            record.status = "regular" if result.missing_punches == 0 and result.lunch_penalty == 0 else "inconsistente"
+        record.scoring_snapshot = {
+            "base_scores": rule.base_scores,
+            "lunch_penalties": desired_lunch,
+            "expected_lunch_minutes": expected_lunch,
+            "base_score": result.base_score,
+            "lunch_penalty": result.lunch_penalty,
+            "day_type": record.day_type,
+            "expected_punches": result.expected_punches,
+            "version": 6,
+        }
+    settings.scoring_version = 6
+    audit(
+        session, None, "migrar", "regra_pontuacao", 6,
+        {"registros_recalculados": len(records), "regra": "-1,5 por almoco abaixo do previsto"},
+    )
+    session.commit()
+    return len(records)
+
+
 def current_classification_ranges(session, on_date: date | None = None) -> dict:
     on_date = on_date or date.today()
     rule = session.scalar(
@@ -397,6 +448,8 @@ def save_daily_records(session, on_date: date, rows: Iterable[dict], user_id: in
                 rule.lunch_penalties,
                 expected_punch_mask=expected_mask_for_day_type(day_type),
             )
+            if status in {"regular", "inconsistente"}:
+                status = "regular" if result.missing_punches == 0 and result.lunch_penalty == 0 else "inconsistente"
             record = existing.get(employee_id) or DailyRecord(employee_id=employee_id, record_date=on_date)
             for field, value in zip(PUNCH_FIELDS, punches):
                 setattr(record, field, value)
@@ -475,11 +528,18 @@ def records_frame(records: list[DailyRecord]) -> pd.DataFrame:
         "id", "data", "colaborador_id", "colaborador", "matricula", "cargo", "setor", "categoria", "tipo_jornada",
         "entrada", "almoco_saida", "almoco_retorno", "saida", "almoco_inicio", "almoco_fim", "almoco_minutos", "intervalo_previsto",
         "situacao", "justificativa", "aprovada", "observacoes", "pontos", "batidas_corretas",
-        "batidas_ausentes", "batidas_esperadas", "avaliado",
+        "batidas_ausentes", "batidas_esperadas", "avaliado", "almoco_reduzido", "creditos_regularidade",
     ]
     rows = []
     for r in records:
         e = r.employee
+        expected_mask = expected_mask_for_day_type(r.day_type)
+        short_lunch = bool(
+            r.evaluated and expected_mask[1] and expected_mask[2]
+            and r.punch_lunch_out and r.punch_lunch_in
+            and not r.justification_approved
+            and r.lunch_minutes is not None and r.lunch_minutes < e.expected_lunch_minutes
+        )
         rows.append({
             "id": r.id, "data": r.record_date, "colaborador_id": e.id, "colaborador": e.name,
             "matricula": e.registration, "cargo": e.role, "setor": e.department, "categoria": e.category,
@@ -490,6 +550,8 @@ def records_frame(records: list[DailyRecord]) -> pd.DataFrame:
             "situacao": r.status, "justificativa": r.justification, "aprovada": r.justification_approved,
             "observacoes": r.notes, "pontos": r.score, "batidas_corretas": r.correct_punches,
             "batidas_ausentes": r.missing_punches, "batidas_esperadas": r.expected_punches or 4, "avaliado": r.evaluated,
+            "almoco_reduzido": short_lunch,
+            "creditos_regularidade": max(float(r.correct_punches) - (0.5 if short_lunch else 0.0), 0.0),
         })
     return pd.DataFrame(rows, columns=columns)
 
@@ -503,16 +565,24 @@ def metrics(frame: pd.DataFrame) -> dict:
             "missing_punches": 0, "zero_punch_days": 0, "short_lunches": 0,
             "minutes_below": 0, "avg_lunch": None,
         }
-    lunch_known = valid[valid["almoco_minutos"].notna() & valid["almoco_saida"] & valid["almoco_retorno"]]
-    short = lunch_known[lunch_known["almoco_minutos"] < lunch_known["intervalo_previsto"]]
+    lunch_applicable = valid["tipo_jornada"].map(
+        lambda value: expected_mask_for_day_type(value)[1] and expected_mask_for_day_type(value)[2]
+    )
+    lunch_known = valid[
+        lunch_applicable & valid["almoco_minutos"].notna()
+        & valid["almoco_saida"] & valid["almoco_retorno"]
+    ]
+    short = valid[valid["almoco_reduzido"]]
+    expected_total = valid["batidas_esperadas"].sum()
+    irregularities = float(valid["batidas_ausentes"].sum()) + len(short) * 0.5
     return {
         "employees": int(valid["colaborador_id"].nunique()),
         "score": round(float(valid["pontos"].sum()), 2),
         "avg_score": float(valid["pontos"].mean()),
-        "punch_regularity": float(valid["batidas_corretas"].sum() / valid["batidas_esperadas"].sum() * 100) if valid["batidas_esperadas"].sum() else None,
-        "fully_regular": float((valid["batidas_ausentes"] == 0).mean() * 100),
+        "punch_regularity": float(valid["creditos_regularidade"].sum() / expected_total * 100) if expected_total else None,
+        "fully_regular": float(((valid["batidas_ausentes"] == 0) & ~valid["almoco_reduzido"]).mean() * 100),
         "lunch_compliance": float((lunch_known["almoco_minutos"] >= lunch_known["intervalo_previsto"]).mean() * 100) if len(lunch_known) else None,
-        "inconsistencies": int(valid["batidas_ausentes"].sum()),
+        "inconsistencies": round(irregularities, 2),
         "missing_punches": int(valid["batidas_ausentes"].sum()),
         "zero_punch_days": int((valid["batidas_corretas"] == 0).sum()),
         "short_lunches": int(len(short)),
@@ -528,11 +598,11 @@ def ranking(frame: pd.DataFrame, ranges: dict) -> pd.DataFrame:
     if valid.empty:
         return pd.DataFrame()
     grouped = valid.groupby(["colaborador_id", "colaborador"], as_index=False).agg(
-        Dias=("data", "count"), Pontos=("pontos", "sum"), Corretas=("batidas_corretas", "sum"),
+        Dias=("data", "count"), Pontos=("pontos", "sum"), Corretas=("creditos_regularidade", "sum"),
         Esperadas=("batidas_esperadas", "sum"),
-        Inconsistências=("batidas_ausentes", "sum"),
     )
     grouped = grouped.rename(columns={"colaborador": "Colaborador"})
+    grouped["Inconsistências"] = grouped["Esperadas"] - grouped["Corretas"]
     grouped["Regularidade"] = grouped["Corretas"] / grouped["Esperadas"] * 100
     grouped["Classificação"] = grouped["Regularidade"].map(lambda x: classification(x, ranges))
     return grouped.sort_values(["Regularidade", "Pontos"], ascending=False).reset_index(drop=True)
@@ -540,19 +610,21 @@ def ranking(frame: pd.DataFrame, ranges: dict) -> pd.DataFrame:
 
 def punch_inconsistencies(frame: pd.DataFrame) -> pd.DataFrame:
     if frame.empty:
-        return pd.DataFrame({"Tipo": PUNCH_LABELS, "Total": [0] * 4})
+        labels = PUNCH_LABELS + ["Intervalo de almoço reduzido"]
+        return pd.DataFrame({"Tipo": labels, "Total": [0] * len(labels)})
     valid = frame[frame["avaliado"] == True]  # noqa: E712
     cols = ["entrada", "almoco_saida", "almoco_retorno", "saida"]
     totals = []
     for index, column in enumerate(cols):
         expected = valid["tipo_jornada"].map(lambda value: expected_mask_for_day_type(value)[index])
         totals.append(int((expected & ~valid[column].astype(bool)).sum()))
-    return pd.DataFrame({"Tipo": PUNCH_LABELS, "Total": totals})
+    totals.append(int(valid["almoco_reduzido"].sum()))
+    return pd.DataFrame({"Tipo": PUNCH_LABELS + ["Intervalo de almoço reduzido"], "Total": totals})
 
 
 def recurrence(frame: pd.DataFrame, minimum: int = 3) -> pd.DataFrame:
     if frame.empty:
         return pd.DataFrame()
-    inc = frame[frame["batidas_ausentes"] > 0]
+    inc = frame[(frame["batidas_ausentes"] > 0) | frame["almoco_reduzido"]]
     grouped = inc.groupby("colaborador", as_index=False).agg(Ocorrências=("data", "count"), Última=("data", "max"))
     return grouped[grouped["Ocorrências"] >= minimum].sort_values("Ocorrências", ascending=False)

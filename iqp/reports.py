@@ -72,7 +72,7 @@ def chart_png(frame: pd.DataFrame, dpi: int = 180) -> bytes:
     if not frame.empty:
         evolution = frame[frame["avaliado"] == True].copy()  # noqa: E712
         evolution["data"] = pd.to_datetime(evolution["data"])
-        evolution = evolution.groupby("data").agg(corretas=("batidas_corretas", "sum"), esperadas=("batidas_esperadas", "sum"))
+        evolution = evolution.groupby("data").agg(corretas=("creditos_regularidade", "sum"), esperadas=("batidas_esperadas", "sum"))
         evolution["regularidade"] = evolution["corretas"] / evolution["esperadas"] * 100
         axes[1].plot(evolution.index, evolution["regularidade"], marker="o", color=BLUE, linewidth=2)
     axes[1].set_ylim(0, 100)

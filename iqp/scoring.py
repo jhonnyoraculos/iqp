@@ -21,7 +21,7 @@ class ScoreResult:
     missing_punches: int
     expected_punches: int
     base_score: float
-    lunch_penalty: int
+    lunch_penalty: float
     final_score: float
     evaluated: bool
 
@@ -29,22 +29,22 @@ class ScoreResult:
 DEFAULT_BASE_SCORES = {4: 4, 3: 2, 2: 0, 1: -2, 0: -4}
 DEFAULT_LUNCH_PENALTIES = {
     "100": 0,
-    "83": -1,
-    "50": -1,
-    "25": -1,
-    "1": -1,
-    "0": -1,
+    "83": -1.5,
+    "50": -1.5,
+    "25": -1.5,
+    "1": -1.5,
+    "0": -1.5,
 }
 
 
 def lunch_penalty(
     minutes: int | None,
     expected_minutes: int,
-    penalties: Mapping[str, int] | None = None,
-) -> int:
+    penalties: Mapping[str, float] | None = None,
+) -> float:
     """Calcula a penalidade configurável do intervalo previsto.
 
-    Na regra padrão, qualquer duração informada abaixo do previsto vale -1.
+    Na regra padrão, qualquer duração informada abaixo do previsto vale -1,5.
     O campo vazio é tratado antes e não gera penalidade.
     """
     if minutes is None:
@@ -53,16 +53,16 @@ def lunch_penalty(
     expected = max(int(expected_minutes or 0), 1)
     ratio = max(minutes, 0) / expected * 100
     if ratio >= 100:
-        return int(penalties.get("100", 0))
+        return float(penalties.get("100", 0))
     if ratio >= 83.333333:
-        return int(penalties.get("83", -1))
+        return float(penalties.get("83", -1.5))
     if ratio >= 50:
-        return int(penalties.get("50", -1))
+        return float(penalties.get("50", -1.5))
     if ratio >= 25:
-        return int(penalties.get("25", -1))
+        return float(penalties.get("25", -1.5))
     if minutes > 0:
-        return int(penalties.get("1", -1))
-    return int(penalties.get("0", -1))
+        return float(penalties.get("1", -1.5))
+    return float(penalties.get("0", -1.5))
 
 
 def calculate_score(
@@ -72,7 +72,7 @@ def calculate_score(
     status: str = "regular",
     justification_approved: bool = False,
     base_scores: Mapping[int | str, int] | None = None,
-    lunch_penalties: Mapping[str, int] | None = None,
+    lunch_penalties: Mapping[str, float] | None = None,
     expected_punch_mask: list[bool] | tuple[bool, ...] | None = None,
 ) -> ScoreResult:
     """Aplica as regras diárias e mantém pontuação e regularidade separados."""

@@ -20,6 +20,7 @@ from iqp.models import User
 from iqp.services import (
     apply_normalized_scale_v5,
     apply_partial_day_v2,
+    apply_short_lunch_v6,
     apply_unit_scoring_rules,
     ensure_defaults,
     seed_initial_employees,
@@ -60,6 +61,7 @@ def prepare_database(schema_version: int) -> bool:
         apply_unit_scoring_rules(bootstrap_session)
         apply_partial_day_v2(bootstrap_session)
         apply_normalized_scale_v5(bootstrap_session)
+        apply_short_lunch_v6(bootstrap_session)
         st.cache_data.clear()
     finally:
         bootstrap_session.close()
